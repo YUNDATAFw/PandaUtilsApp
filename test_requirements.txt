@@ -1,0 +1,4 @@
+aiohttp>=3.9.0
+aiohttp-sse>=1.0.0
+aiofiles>=23.0.0
+aiofiles>=23.0.0

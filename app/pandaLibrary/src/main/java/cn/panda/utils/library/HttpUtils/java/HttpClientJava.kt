@@ -1,0 +1,1015 @@
+package cn.panda.utils.library.HttpUtils.java
+
+import cn.panda.utils.library.HttpUtils.client.HttpClient
+import cn.panda.utils.library.HttpUtils.request.*
+import cn.panda.utils.library.HttpUtils.response.HttpCallback
+import cn.panda.utils.library.HttpUtils.response.ProgressListener
+import okhttp3.*
+import okhttp3.ConnectionPool
+import okio.ByteString
+import java.io.File
+import java.net.Proxy
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
+import javax.net.ssl.HostnameVerifier
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocketFactory
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
+
+/**
+ * Java 友好的 HttpClient 封装类
+ * 提供传统的 Builder 模式和完整的 Java 兼容性
+ */
+class HttpClientJava private constructor(private val client: HttpClient) {
+
+    companion object {
+        @JvmStatic
+        fun create(): HttpClientJava {
+            return HttpClientJava(HttpClient.create())
+        }
+
+        @JvmStatic
+        fun create(config: HttpClientConfig): HttpClientJava {
+            val kotlinClient = HttpClient.Builder().apply {
+                config.apply(this)
+            }.build()
+            return HttpClientJava(kotlinClient)
+        }
+
+        @JvmStatic
+        fun builder(): Builder {
+            return Builder()
+        }
+    }
+
+    // GET 请求
+    fun get(url: String): GetRequestJava {
+        return GetRequestJava(client.get(url))
+    }
+
+    // POST 请求
+    fun post(url: String): PostRequestJava {
+        return PostRequestJava(client.post(url))
+    }
+
+    // PUT 请求
+    fun put(url: String): PutRequestJava {
+        return PutRequestJava(client.put(url))
+    }
+
+    // DELETE 请求
+    fun delete(url: String): DeleteRequestJava {
+        return DeleteRequestJava(client.delete(url))
+    }
+
+    // 下载请求
+    fun download(url: String): DownloadRequestJava {
+        return DownloadRequestJava(client.download(url))
+    }
+
+    // SSE 请求
+    fun sse(url: String): SseRequestJava {
+        return SseRequestJava(client.sse(url))
+    }
+
+    // WebSocket 请求
+    fun webSocket(url: String): WebSocketRequestJava {
+        return WebSocketRequestJava(client.webSocket(url))
+    }
+
+    fun shutdown(graceful: Boolean) {
+        client.shutdown(graceful)
+    }
+
+    /**
+     * Java 友好的 Builder 类
+     */
+    class Builder {
+        private var connectTimeout: Long = 10L
+        private var readTimeout: Long = 10L
+        private var writeTimeout: Long = 10L
+        private var keepAliveDuration: Long = 300L
+        private var maxIdleConnections: Int = 5
+        private var followRedirects: Boolean = true
+        private var retryOnConnectionFailure: Boolean = true
+        private val interceptors = mutableListOf<Interceptor>()
+        private var sslSocketFactory: SSLSocketFactory? = null
+        private var trustManager: X509TrustManager? = null
+        private var hostnameVerifier: HostnameVerifier? = null
+        private var connectionSpecs: List<ConnectionSpec>? = null
+        private var certificatePinner: CertificatePinner? = null
+        private var eventListener: EventListener? = null
+        private var cache: Cache? = null
+        private var proxy: Proxy? = null
+        private var proxyAuthenticator: Authenticator? = null
+
+        fun connectTimeout(seconds: Long): Builder {
+            connectTimeout = seconds
+            return this
+        }
+
+        fun readTimeout(seconds: Long): Builder {
+            readTimeout = seconds
+            return this
+        }
+
+        fun writeTimeout(seconds: Long): Builder {
+            writeTimeout = seconds
+            return this
+        }
+
+        fun keepAliveDuration(seconds: Long): Builder {
+            keepAliveDuration = seconds
+            return this
+        }
+
+        fun maxIdleConnections(count: Int): Builder {
+            maxIdleConnections = count
+            return this
+        }
+
+        fun followRedirects(enabled: Boolean): Builder {
+            followRedirects = enabled
+            return this
+        }
+
+        fun retryOnConnectionFailure(enabled: Boolean): Builder {
+            retryOnConnectionFailure = enabled
+            return this
+        }
+
+        fun addInterceptor(interceptor: Interceptor): Builder {
+            interceptors.add(interceptor)
+            return this
+        }
+
+        fun sslSocketFactory(factory: SSLSocketFactory, trustManager: X509TrustManager): Builder {
+            this.sslSocketFactory = factory
+            this.trustManager = trustManager
+            return this
+        }
+
+        fun hostnameVerifier(verifier: HostnameVerifier): Builder {
+            this.hostnameVerifier = verifier
+            return this
+        }
+
+        fun connectionSpecs(specs: List<ConnectionSpec>): Builder {
+            this.connectionSpecs = specs
+            return this
+        }
+
+        fun certificatePinner(pinner: CertificatePinner): Builder {
+            this.certificatePinner = pinner
+            return this
+        }
+
+        fun trustAllCertificates(): Builder {
+            val trustAll = object : X509TrustManager {
+                override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {}
+                override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {}
+                override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+            }
+            sslSocketFactory = SSLContext.getInstance("TLS").apply {
+                init(null, arrayOf<TrustManager>(trustAll), SecureRandom())
+            }.socketFactory
+            trustManager = trustAll
+            hostnameVerifier = HostnameVerifier { _, _ -> true }
+            return this
+        }
+
+        fun eventListener(listener: EventListener): Builder {
+            this.eventListener = listener
+            return this
+        }
+
+        fun cache(cache: Cache): Builder {
+            this.cache = cache
+            return this
+        }
+
+        fun cache(cacheDir: File, maxSize: Long): Builder {
+            this.cache = Cache(cacheDir, maxSize)
+            return this
+        }
+
+        fun noCache(): Builder {
+            this.cache = null
+            return this
+        }
+
+        fun proxy(proxy: Proxy): Builder {
+            this.proxy = proxy
+            return this
+        }
+
+        fun proxyAuthenticator(authenticator: Authenticator): Builder {
+            this.proxyAuthenticator = authenticator
+            return this
+        }
+
+        fun build(): HttpClientJava {
+            val kotlinClient = HttpClient.Builder().apply {
+                connectTimeout(connectTimeout)
+                readTimeout(readTimeout)
+                writeTimeout(writeTimeout)
+                keepAliveDuration(keepAliveDuration)
+                maxIdleConnections(maxIdleConnections)
+                followRedirects(followRedirects)
+                retryOnConnectionFailure(retryOnConnectionFailure)
+                interceptors.forEach { addInterceptor(it) }
+                sslSocketFactory?.let { sslSocketFactory(it, trustManager!!) }
+                hostnameVerifier?.let { hostnameVerifier(it) }
+                connectionSpecs?.let { connectionSpecs(it) }
+                certificatePinner?.let { certificatePinner(it) }
+                eventListener?.let { eventListener(it) }
+                cache?.let { cache(it) }
+                proxy?.let { proxy(it) }
+                proxyAuthenticator?.let { proxyAuthenticator(it) }
+            }.build()
+            return HttpClientJava(kotlinClient)
+        }
+    }
+}
+
+/**
+ * HttpClient 配置接口（用于 Java Lambda 配置）
+ */
+interface HttpClientConfig {
+    fun apply(builder: HttpClient.Builder)
+}
+
+/**
+ * GET 请求 Java 封装
+ */
+class GetRequestJava(private val request: GetRequest) {
+
+    fun header(name: String, value: String): GetRequestJava {
+        request.header(name, value)
+        return this
+    }
+
+    fun headers(headers: Map<String, String>): GetRequestJava {
+        request.headers(headers)
+        return this
+    }
+
+    fun query(name: String, value: String): GetRequestJava {
+        request.query(name, value)
+        return this
+    }
+
+    fun queries(params: Map<String, String>): GetRequestJava {
+        request.queries(params)
+        return this
+    }
+
+    fun tag(tag: Any): GetRequestJava {
+        request.tag(tag)
+        return this
+    }
+
+    fun closeConnection(close: Boolean): GetRequestJava {
+        request.closeConnection(close)
+        return this
+    }
+
+    fun stream(enabled: Boolean): GetRequestJava {
+        request.stream(enabled)
+        return this
+    }
+
+    fun onDataChunk(listener: DataChunkListener): GetRequestJava {
+        request.onDataChunk { bytes, isLast ->
+            listener.onDataChunk(bytes, isLast)
+        }
+        return this
+    }
+
+    fun onStart(listener: StartListener): GetRequestJava {
+        request.onStart {
+            listener.onStart()
+        }
+        return this
+    }
+
+    fun onSuccess(listener: SuccessListener): GetRequestJava {
+        request.onSuccess { code, body ->
+            listener.onSuccess(code, body)
+        }
+        return this
+    }
+
+    fun onFailure(listener: FailureListener): GetRequestJava {
+        request.onFailure { code, error ->
+            listener.onFailure(code, error)
+        }
+        return this
+    }
+
+    fun onComplete(listener: CompleteListener): GetRequestJava {
+        request.onComplete {
+            listener.onComplete()
+        }
+        return this
+    }
+
+    fun callback(callback: HttpCallback): GetRequestJava {
+        request.callback(callback)
+        return this
+    }
+
+    fun cancel() {
+        request.cancel()
+    }
+
+    fun execute() {
+        request.execute()
+    }
+
+    fun asSse(): SseRequestJava {
+        return SseRequestJava(request.asSse())
+    }
+}
+
+/**
+ * POST 请求 Java 封装
+ */
+class PostRequestJava(private val request: PostRequest) {
+
+    fun header(name: String, value: String): PostRequestJava {
+        request.header(name, value)
+        return this
+    }
+
+    fun headers(headers: Map<String, String>): PostRequestJava {
+        request.headers(headers)
+        return this
+    }
+
+    fun query(name: String, value: String): PostRequestJava {
+        request.query(name, value)
+        return this
+    }
+
+    fun queries(params: Map<String, String>): PostRequestJava {
+        request.queries(params)
+        return this
+    }
+
+    fun tag(tag: Any): PostRequestJava {
+        request.tag(tag)
+        return this
+    }
+
+    fun closeConnection(close: Boolean): PostRequestJava {
+        request.closeConnection(close)
+        return this
+    }
+
+    fun field(name: String, value: String): PostRequestJava {
+        request.field(name, value)
+        return this
+    }
+
+    fun fields(fields: Map<String, String>): PostRequestJava {
+        request.fields(fields)
+        return this
+    }
+
+    fun json(json: String): PostRequestJava {
+        request.json(json)
+        return this
+    }
+
+    fun json(body: Any): PostRequestJava {
+        request.json(body)
+        return this
+    }
+
+    fun file(name: String, file: File, mediaType: MediaType?): PostRequestJava {
+        request.file(name, file, mediaType)
+        return this
+    }
+
+    fun file(name: String, file: File, listener: ProgressListener): PostRequestJava {
+        request.file(name, file, listener)
+        return this
+    }
+
+    fun file(name: String, filename: String, file: File, mediaType: MediaType?): PostRequestJava {
+        request.file(name, filename, file, mediaType)
+        return this
+    }
+
+    fun file(name: String, filename: String, file: File, listener: ProgressListener): PostRequestJava {
+        request.file(name, filename, file, listener)
+        return this
+    }
+
+    fun bytes(name: String, filename: String, bytes: ByteArray): PostRequestJava {
+        request.bytes(name, filename, bytes)
+        return this
+    }
+
+    fun multipart(body: MultipartBody): PostRequestJava {
+        request.multipart(body)
+        return this
+    }
+
+    fun uploadProgress(listener: ProgressListener): PostRequestJava {
+        request.uploadProgress(listener)
+        return this
+    }
+
+    fun onStart(listener: StartListener): PostRequestJava {
+        request.onStart {
+            listener.onStart()
+        }
+        return this
+    }
+
+    fun onSuccess(listener: SuccessListener): PostRequestJava {
+        request.onSuccess { code, body ->
+            listener.onSuccess(code, body)
+        }
+        return this
+    }
+
+    fun onFailure(listener: FailureListener): PostRequestJava {
+        request.onFailure { code, error ->
+            listener.onFailure(code, error)
+        }
+        return this
+    }
+
+    fun onComplete(listener: CompleteListener): PostRequestJava {
+        request.onComplete {
+            listener.onComplete()
+        }
+        return this
+    }
+
+    fun callback(callback: HttpCallback): PostRequestJava {
+        request.callback(callback)
+        return this
+    }
+
+    fun cancel() {
+        request.cancel()
+    }
+
+    fun execute() {
+        request.execute()
+    }
+}
+
+/**
+ * PUT 请求 Java 封装
+ */
+class PutRequestJava(private val request: PutRequest) {
+
+    fun header(name: String, value: String): PutRequestJava {
+        request.header(name, value)
+        return this
+    }
+
+    fun headers(headers: Map<String, String>): PutRequestJava {
+        request.headers(headers)
+        return this
+    }
+
+    fun query(name: String, value: String): PutRequestJava {
+        request.query(name, value)
+        return this
+    }
+
+    fun queries(params: Map<String, String>): PutRequestJava {
+        request.queries(params)
+        return this
+    }
+
+    fun tag(tag: Any): PutRequestJava {
+        request.tag(tag)
+        return this
+    }
+
+    fun closeConnection(close: Boolean): PutRequestJava {
+        request.closeConnection(close)
+        return this
+    }
+
+    fun json(json: String): PutRequestJava {
+        request.json(json)
+        return this
+    }
+
+    fun json(body: Any): PutRequestJava {
+        request.json(body)
+        return this
+    }
+
+    fun field(name: String, value: String): PutRequestJava {
+        request.field(name, value)
+        return this
+    }
+
+    fun fields(fields: Map<String, String>): PutRequestJava {
+        request.fields(fields)
+        return this
+    }
+
+    fun onStart(listener: StartListener): PutRequestJava {
+        request.onStart {
+            listener.onStart()
+        }
+        return this
+    }
+
+    fun onSuccess(listener: SuccessListener): PutRequestJava {
+        request.onSuccess { code, body ->
+            listener.onSuccess(code, body)
+        }
+        return this
+    }
+
+    fun onFailure(listener: FailureListener): PutRequestJava {
+        request.onFailure { code, error ->
+            listener.onFailure(code, error)
+        }
+        return this
+    }
+
+    fun onComplete(listener: CompleteListener): PutRequestJava {
+        request.onComplete {
+            listener.onComplete()
+        }
+        return this
+    }
+
+    fun callback(callback: HttpCallback): PutRequestJava {
+        request.callback(callback)
+        return this
+    }
+
+    fun cancel() {
+        request.cancel()
+    }
+
+    fun execute() {
+        request.execute()
+    }
+}
+
+/**
+ * DELETE 请求 Java 封装
+ */
+class DeleteRequestJava(private val request: DeleteRequest) {
+
+    fun header(name: String, value: String): DeleteRequestJava {
+        request.header(name, value)
+        return this
+    }
+
+    fun headers(headers: Map<String, String>): DeleteRequestJava {
+        request.headers(headers)
+        return this
+    }
+
+    fun query(name: String, value: String): DeleteRequestJava {
+        request.query(name, value)
+        return this
+    }
+
+    fun queries(params: Map<String, String>): DeleteRequestJava {
+        request.queries(params)
+        return this
+    }
+
+    fun tag(tag: Any): DeleteRequestJava {
+        request.tag(tag)
+        return this
+    }
+
+    fun closeConnection(close: Boolean): DeleteRequestJava {
+        request.closeConnection(close)
+        return this
+    }
+
+    fun json(json: String): DeleteRequestJava {
+        request.json(json)
+        return this
+    }
+
+    fun json(body: Any): DeleteRequestJava {
+        request.json(body)
+        return this
+    }
+
+    fun onStart(listener: StartListener): DeleteRequestJava {
+        request.onStart {
+            listener.onStart()
+        }
+        return this
+    }
+
+    fun onSuccess(listener: SuccessListener): DeleteRequestJava {
+        request.onSuccess { code, body ->
+            listener.onSuccess(code, body)
+        }
+        return this
+    }
+
+    fun onFailure(listener: FailureListener): DeleteRequestJava {
+        request.onFailure { code, error ->
+            listener.onFailure(code, error)
+        }
+        return this
+    }
+
+    fun onComplete(listener: CompleteListener): DeleteRequestJava {
+        request.onComplete {
+            listener.onComplete()
+        }
+        return this
+    }
+
+    fun callback(callback: HttpCallback): DeleteRequestJava {
+        request.callback(callback)
+        return this
+    }
+
+    fun cancel() {
+        request.cancel()
+    }
+
+    fun execute() {
+        request.execute()
+    }
+}
+
+/**
+ * 下载请求 Java 封装
+ */
+class DownloadRequestJava(private val request: DownloadRequest) {
+
+    fun header(name: String, value: String): DownloadRequestJava {
+        request.header(name, value)
+        return this
+    }
+
+    fun headers(headers: Map<String, String>): DownloadRequestJava {
+        request.headers(headers)
+        return this
+    }
+
+    fun query(name: String, value: String): DownloadRequestJava {
+        request.query(name, value)
+        return this
+    }
+
+    fun queries(params: Map<String, String>): DownloadRequestJava {
+        request.queries(params)
+        return this
+    }
+
+    fun tag(tag: Any): DownloadRequestJava {
+        request.tag(tag)
+        return this
+    }
+
+    fun closeConnection(close: Boolean): DownloadRequestJava {
+        request.closeConnection(close)
+        return this
+    }
+
+    fun to(file: File): DownloadRequestJava {
+        request.to(file)
+        return this
+    }
+
+    fun to(path: String): DownloadRequestJava {
+        request.to(path)
+        return this
+    }
+
+    fun resume(enabled: Boolean): DownloadRequestJava {
+        request.resume(enabled)
+        return this
+    }
+
+    fun multiThread(threadCount: Int): DownloadRequestJava {
+        request.multiThread(threadCount)
+        return this
+    }
+
+    fun progress(listener: ProgressListener): DownloadRequestJava {
+        request.progress(listener)
+        return this
+    }
+
+    fun onProgress(listener: ProgressListener): DownloadRequestJava {
+        request.onProgress { current, total, done ->
+            listener.onProgress(current, total, done)
+        }
+        return this
+    }
+
+    fun speedLimit(bytesPerSecond: Long): DownloadRequestJava {
+        request.speedLimit(bytesPerSecond)
+        return this
+    }
+
+    fun verifyMd5(md5: String): DownloadRequestJava {
+        request.verifyMd5(md5)
+        return this
+    }
+
+    fun overwrite(overwrite: Boolean): DownloadRequestJava {
+        request.overwrite(overwrite)
+        return this
+    }
+
+    fun onStart(listener: StartListener): DownloadRequestJava {
+        request.onStart {
+            listener.onStart()
+        }
+        return this
+    }
+
+    fun onSuccess(listener: SuccessListener): DownloadRequestJava {
+        request.onSuccess { code, body ->
+            listener.onSuccess(code, body)
+        }
+        return this
+    }
+
+    fun onFailure(listener: FailureListener): DownloadRequestJava {
+        request.onFailure { code, error ->
+            listener.onFailure(code, error)
+        }
+        return this
+    }
+
+    fun onComplete(listener: CompleteListener): DownloadRequestJava {
+        request.onComplete {
+            listener.onComplete()
+        }
+        return this
+    }
+
+    fun callback(callback: HttpCallback): DownloadRequestJava {
+        request.callback(callback)
+        return this
+    }
+
+    fun cancel() {
+        request.cancel()
+    }
+
+    fun execute() {
+        request.execute()
+    }
+}
+
+/**
+ * SSE 请求 Java 封装
+ */
+class SseRequestJava(private val request: SseRequest) {
+
+    fun header(name: String, value: String): SseRequestJava {
+        request.header(name, value)
+        return this
+    }
+
+    fun headers(headers: Map<String, String>): SseRequestJava {
+        request.headers(headers)
+        return this
+    }
+
+    fun query(name: String, value: String): SseRequestJava {
+        request.query(name, value)
+        return this
+    }
+
+    fun queries(params: Map<String, String>): SseRequestJava {
+        request.queries(params)
+        return this
+    }
+
+    fun tag(tag: Any): SseRequestJava {
+        request.tag(tag)
+        return this
+    }
+
+    fun closeConnection(close: Boolean): SseRequestJava {
+        request.closeConnection(close)
+        return this
+    }
+
+    fun onEvent(listener: SseEventListener): SseRequestJava {
+        request.onEvent { data ->
+            listener.onEvent(data)
+        }
+        return this
+    }
+
+    fun onClosed(listener: ClosedListener): SseRequestJava {
+        request.onClosed {
+            listener.onClosed()
+        }
+        return this
+    }
+
+    fun reconnect(maxRetries: Int, retryInterval: Long): SseRequestJava {
+        request.reconnect(maxRetries, retryInterval)
+        return this
+    }
+
+    fun onStart(listener: StartListener): SseRequestJava {
+        request.onStart {
+            listener.onStart()
+        }
+        return this
+    }
+
+    fun onSuccess(listener: SuccessListener): SseRequestJava {
+        request.onSuccess { code, body ->
+            listener.onSuccess(code, body)
+        }
+        return this
+    }
+
+    fun onFailure(listener: FailureListener): SseRequestJava {
+        request.onFailure { code, error ->
+            listener.onFailure(code, error)
+        }
+        return this
+    }
+
+    fun onComplete(listener: CompleteListener): SseRequestJava {
+        request.onComplete {
+            listener.onComplete()
+        }
+        return this
+    }
+
+    fun callback(callback: HttpCallback): SseRequestJava {
+        request.callback(callback)
+        return this
+    }
+
+    fun cancel() {
+        request.cancel()
+    }
+
+    fun execute() {
+        request.execute()
+    }
+}
+
+// ==================== Java 回调接口 ====================
+
+interface StartListener {
+    fun onStart()
+}
+
+interface SuccessListener {
+    fun onSuccess(code: Int, body: String)
+}
+
+interface FailureListener {
+    fun onFailure(code: Int, error: String)
+}
+
+interface CompleteListener {
+    fun onComplete()
+}
+
+interface DataChunkListener {
+    fun onDataChunk(bytes: ByteArray, isLast: Boolean)
+}
+
+interface SseEventListener {
+    fun onEvent(data: String)
+}
+
+interface ClosedListener {
+    fun onClosed()
+}
+
+/**
+ * WebSocket 请求 Java 封装
+ */
+class WebSocketRequestJava(private val request: WebSocketRequest) {
+
+    fun header(name: String, value: String): WebSocketRequestJava {
+        request.header(name, value)
+        return this
+    }
+
+    fun headers(headers: Map<String, String>): WebSocketRequestJava {
+        request.headers(headers)
+        return this
+    }
+
+    fun query(name: String, value: String): WebSocketRequestJava {
+        request.query(name, value)
+        return this
+    }
+
+    fun queries(params: Map<String, String>): WebSocketRequestJava {
+        request.queries(params)
+        return this
+    }
+
+    fun tag(tag: Any): WebSocketRequestJava {
+        request.tag(tag)
+        return this
+    }
+
+    fun onOpen(listener: WebSocketOpenListener): WebSocketRequestJava {
+        request.onOpen { ws -> listener.onOpen(ws) }
+        return this
+    }
+
+    fun onMessage(listener: WebSocketMessageListener): WebSocketRequestJava {
+        request.onMessage { data -> listener.onMessage(data) }
+        return this
+    }
+
+    fun onMessageBytes(listener: WebSocketMessageBytesListener): WebSocketRequestJava {
+        request.onMessageBytes { bytes -> listener.onMessageBytes(bytes) }
+        return this
+    }
+
+    fun onClosing(listener: WebSocketClosingListener): WebSocketRequestJava {
+        request.onClosing { code, reason -> listener.onClosing(code, reason) }
+        return this
+    }
+
+    fun onClosed(listener: WebSocketClosedListener): WebSocketRequestJava {
+        request.onClosed { code, reason -> listener.onClosed(code, reason) }
+        return this
+    }
+
+    fun onFailure(listener: WebSocketFailureListener): WebSocketRequestJava {
+        request.onFailure { error, response -> listener.onFailure(error, response) }
+        return this
+    }
+
+    fun reconnect(maxRetries: Int, retryInterval: Long): WebSocketRequestJava {
+        request.reconnect(maxRetries, retryInterval)
+        return this
+    }
+
+    fun connect(): WebSocketRequestJava {
+        request.connect()
+        return this
+    }
+
+    fun send(text: String): Boolean {
+        return request.send(text)
+    }
+
+    fun send(bytes: ByteString): Boolean {
+        return request.send(bytes)
+    }
+
+    fun close(code: Int, reason: String): Boolean {
+        return request.close(code, reason)
+    }
+
+    fun cancel() {
+        request.cancel()
+    }
+
+    fun isConnected(): Boolean {
+        return request.isConnected()
+    }
+}
+
+interface WebSocketOpenListener {
+    fun onOpen(webSocket: okhttp3.WebSocket)
+}
+
+interface WebSocketMessageListener {
+    fun onMessage(data: String)
+}
+
+interface WebSocketMessageBytesListener {
+    fun onMessageBytes(bytes: ByteString)
+}
+
+interface WebSocketClosingListener {
+    fun onClosing(code: Int, reason: String)
+}
+
+interface WebSocketClosedListener {
+    fun onClosed(code: Int, reason: String)
+}
+
+interface WebSocketFailureListener {
+    fun onFailure(error: Throwable, response: okhttp3.Response?)
+}
