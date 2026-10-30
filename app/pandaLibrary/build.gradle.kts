@@ -45,6 +45,7 @@ dependencies {
     compileOnly(libs.micrometer.core)
     testImplementation(libs.junit)
     testImplementation(libs.mockwebserver)
+    testImplementation(libs.org.json)
     testImplementation(libs.micrometer.core)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
