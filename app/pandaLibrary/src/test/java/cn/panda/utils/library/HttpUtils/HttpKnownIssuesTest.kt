@@ -111,15 +111,38 @@ class HttpKnownIssuesTest : HttpTestSupport() {
 
     // ============================================================ P0 · H1-3
 
-    @Ignore("P0 H1-3: 多线程下载的 HEAD/分片请求丢弃 header/query/tag")
+    /**
+     * 用 Range 感知的 Dispatcher 替代队列响应。
+     *
+     * MockWebServer 的 `enqueue` 是「按请求到达顺序」分配响应的，多线程分片下
+     * 请求顺序不确定，会导致 body 与分片错配。真实服务器是按 Range 返回对应切片，
+     * 这里模拟同样的行为，测试才有确定性。
+     */
+    private fun serveRanges(content: String) {
+        server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                if (request.method == "HEAD") {
+                    return MockResponse()
+                        .setResponseCode(200)
+                        .setHeader("Content-Length", content.length)
+                }
+                val range = request.getHeader("Range")
+                    ?: return MockResponse().setResponseCode(200).setBody(content)
+                val match = Regex("""bytes=(\d+)-(\d+)""").find(range)
+                    ?: return MockResponse().setResponseCode(416)
+                val start = match.groupValues[1].toInt()
+                val end = match.groupValues[2].toInt().coerceAtMost(content.length - 1)
+                return MockResponse()
+                    .setResponseCode(206)
+                    .setBody(content.substring(start, end + 1))
+            }
+        }
+    }
+
     @Test(timeout = 25_000)
     fun multiThreadDownloadMustForwardHeaders() {
         val payload = "0123456789abcdef"
-        server.enqueue(
-            MockResponse().setResponseCode(200).setBody(payload)
-        )
-        server.enqueue(MockResponse().setResponseCode(206).setBody(payload.substring(0, 8)))
-        server.enqueue(MockResponse().setResponseCode(206).setBody(payload.substring(8)))
+        serveRanges(payload)
 
         val target = File(tempDir, "mt.bin")
         val probe = CallbackProbe()
@@ -132,21 +155,19 @@ class HttpKnownIssuesTest : HttpTestSupport() {
             .execute()
         probe.requireComplete(20)
 
-        val head = server.takeRequest(5, TimeUnit.SECONDS)
-        assertEquals("HEAD", head?.method)
-        assertEquals("Bearer token", head?.getHeader("Authorization"))
-        assertTrue("query 参数丢失", head?.path?.contains("v=1") == true)
+        assertEquals(payload, target.readText())
+
+        val head = takeRequest()
+        assertEquals("HEAD", head.method)
+        assertEquals("Bearer token", head.getHeader("Authorization"))
+        assertTrue("query 参数丢失", head.path?.contains("v=1") == true)
     }
 
-    @Ignore("P0 H1-3: 多线程合并前不 setLength(0)，覆盖更小文件会残留旧字节")
     @Test(timeout = 25_000)
     fun multiThreadMergeMustTruncateTarget() {
         val payload = "0123456789"
+        serveRanges(payload)
         val target = File(tempDir, "small.bin").apply { writeBytes(ByteArray(1024) { 'x'.code.toByte() }) }
-
-        server.enqueue(MockResponse().setResponseCode(200).setHeader("Content-Length", payload.length))
-        server.enqueue(MockResponse().setResponseCode(206).setBody(payload.substring(0, 5)))
-        server.enqueue(MockResponse().setResponseCode(206).setBody(payload.substring(5)))
 
         val probe = CallbackProbe()
         http.download(url("/small.bin"))
@@ -161,7 +182,6 @@ class HttpKnownIssuesTest : HttpTestSupport() {
         assertEquals(payload, target.readText())
     }
 
-    @Ignore("P0 H1-3: 断点续传不校验 206，服务器忽略 Range 时会追加全量数据导致文件损坏")
     @Test(timeout = 25_000)
     fun resumeMustFailWhenServerIgnoresRange() {
         val partial = "abcde"
