@@ -2,6 +2,7 @@ package cn.panda.utils.library.HttpUtils.java
 
 import cn.panda.utils.library.HttpUtils.client.HttpClient
 import cn.panda.utils.library.HttpUtils.request.*
+import cn.panda.utils.library.HttpUtils.response.CallbackContext
 import cn.panda.utils.library.HttpUtils.response.HttpCallback
 import cn.panda.utils.library.HttpUtils.response.ProgressListener
 import okhttp3.*
@@ -11,6 +12,7 @@ import java.io.File
 import java.net.Proxy
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
+import java.util.concurrent.Executor
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocketFactory
@@ -308,6 +310,21 @@ class GetRequestJava(private val request: GetRequest) {
         return this
     }
 
+    fun onCancel(listener: CancelListener): GetRequestJava {
+        request.onCancel { context -> listener.onCancel(context) }
+        return this
+    }
+
+    fun cancelAsFailure(): GetRequestJava {
+        request.cancelAsFailure()
+        return this
+    }
+
+    fun callbackExecutor(executor: Executor): GetRequestJava {
+        request.callbackExecutor(executor)
+        return this
+    }
+
     fun onComplete(listener: CompleteListener): GetRequestJava {
         request.onComplete {
             listener.onComplete()
@@ -444,6 +461,21 @@ class PostRequestJava(private val request: PostRequest) {
         return this
     }
 
+    fun onCancel(listener: CancelListener): PostRequestJava {
+        request.onCancel { context -> listener.onCancel(context) }
+        return this
+    }
+
+    fun cancelAsFailure(): PostRequestJava {
+        request.cancelAsFailure()
+        return this
+    }
+
+    fun callbackExecutor(executor: Executor): PostRequestJava {
+        request.callbackExecutor(executor)
+        return this
+    }
+
     fun onComplete(listener: CompleteListener): PostRequestJava {
         request.onComplete {
             listener.onComplete()
@@ -541,6 +573,21 @@ class PutRequestJava(private val request: PutRequest) {
         return this
     }
 
+    fun onCancel(listener: CancelListener): PutRequestJava {
+        request.onCancel { context -> listener.onCancel(context) }
+        return this
+    }
+
+    fun cancelAsFailure(): PutRequestJava {
+        request.cancelAsFailure()
+        return this
+    }
+
+    fun callbackExecutor(executor: Executor): PutRequestJava {
+        request.callbackExecutor(executor)
+        return this
+    }
+
     fun onComplete(listener: CompleteListener): PutRequestJava {
         request.onComplete {
             listener.onComplete()
@@ -625,6 +672,21 @@ class DeleteRequestJava(private val request: DeleteRequest) {
         request.onFailure { code, error ->
             listener.onFailure(code, error)
         }
+        return this
+    }
+
+    fun onCancel(listener: CancelListener): DeleteRequestJava {
+        request.onCancel { context -> listener.onCancel(context) }
+        return this
+    }
+
+    fun cancelAsFailure(): DeleteRequestJava {
+        request.cancelAsFailure()
+        return this
+    }
+
+    fun callbackExecutor(executor: Executor): DeleteRequestJava {
+        request.callbackExecutor(executor)
         return this
     }
 
@@ -752,6 +814,21 @@ class DownloadRequestJava(private val request: DownloadRequest) {
         return this
     }
 
+    fun onCancel(listener: CancelListener): DownloadRequestJava {
+        request.onCancel { context -> listener.onCancel(context) }
+        return this
+    }
+
+    fun cancelAsFailure(): DownloadRequestJava {
+        request.cancelAsFailure()
+        return this
+    }
+
+    fun callbackExecutor(executor: Executor): DownloadRequestJava {
+        request.callbackExecutor(executor)
+        return this
+    }
+
     fun onComplete(listener: CompleteListener): DownloadRequestJava {
         request.onComplete {
             listener.onComplete()
@@ -848,6 +925,21 @@ class SseRequestJava(private val request: SseRequest) {
         return this
     }
 
+    fun onCancel(listener: CancelListener): SseRequestJava {
+        request.onCancel { context -> listener.onCancel(context) }
+        return this
+    }
+
+    fun cancelAsFailure(): SseRequestJava {
+        request.cancelAsFailure()
+        return this
+    }
+
+    fun callbackExecutor(executor: Executor): SseRequestJava {
+        request.callbackExecutor(executor)
+        return this
+    }
+
     fun onComplete(listener: CompleteListener): SseRequestJava {
         request.onComplete {
             listener.onComplete()
@@ -885,6 +977,11 @@ interface FailureListener {
 
 interface CompleteListener {
     fun onComplete()
+}
+
+/** 取消回调（D10）。设置后取消不再触发 [FailureListener]。 */
+interface CancelListener {
+    fun onCancel(context: CallbackContext)
 }
 
 interface DataChunkListener {

@@ -35,18 +35,25 @@ class HttpClient private constructor(
     fun sse(url: String): SseRequest = SseRequestImpl(client, url)
     fun webSocket(url: String): WebSocketRequest = WebSocketRequestImpl(client, url)
 
+    /** 关闭客户端，取消所有在途请求并释放连接池 / 缓存。 */
+    @JvmOverloads
     fun shutdown(graceful: Boolean = true) {
-        // 显式判空，避免编译器误判空值
         val dispatcher = client.dispatcher
         val connectionPool = client.connectionPool
 
+        // H1-2：先取消在途 Call。原实现只关线程池，在途请求会一直挂到超时。
+        try {
+            dispatcher.cancelAll()
+        } catch (t: Throwable) {
+            // 关闭流程本身不允许抛异常
+        }
+
         if (graceful) {
             dispatcher.executorService.shutdown()
-            connectionPool.evictAll()
         } else {
             dispatcher.executorService.shutdownNow()
-            connectionPool.evictAll()
         }
+        connectionPool.evictAll()
         client.cache?.close()
     }
 

@@ -91,7 +91,6 @@ class HttpKnownIssuesTest : HttpTestSupport() {
 
     // ============================================================ P0 · H1-2
 
-    @Ignore("P0 H1-2: shutdown() 只关 Dispatcher 线程池，在途 Call 不会被取消")
     @Test(timeout = 20_000)
     fun shutdownMustCancelInFlightRequests() {
         server.enqueue(

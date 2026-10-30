@@ -1,0 +1,199 @@
+package cn.panda.utils.library.HttpUtils.request
+
+import cn.panda.utils.library.HttpUtils.interceptor.LogCat
+import cn.panda.utils.library.HttpUtils.interceptor.LogSinks
+import cn.panda.utils.library.HttpUtils.response.CallbackContext
+import cn.panda.utils.library.HttpUtils.response.HttpCallback
+import java.util.ArrayDeque
+import java.util.concurrent.Executor
+
+/**
+ * 单请求回调事件队列（D11）。
+ *
+ * 语义保证：
+ * 1. **串行**：同一请求的所有回调在同一线程按入队顺序执行；
+ * 2. **非递归**：回调里再触发的事件只是入队，由外层 `drain()` 继续消费，不会栈溢出；
+ * 3. **完成一次**：`onComplete` 只会触发一次（无论用户是否手动 `ctx.complete()`）；
+ * 4. **异常隔离**：用户回调抛异常只记日志，不会被当作请求失败再触发一次 `onFailure`；
+ * 5. **防死循环**：单请求事件总数超过 [MAX_EVENTS] 后拒绝后续事件并告警。
+ */
+class CallbackEngine internal constructor(
+    private val onStartBlock: (() -> Unit)?,
+    private val onSuccessBlock: ((Int, String) -> Unit)?,
+    private val onSuccessWithContext: ((Int, String, CallbackContext) -> Unit)?,
+    private val onFailureBlock: ((Int, String) -> Unit)?,
+    private val onFailureWithContext: ((Int, String, CallbackContext) -> Unit)?,
+    private val onCancelBlock: ((CallbackContext) -> Unit)?,
+    private val onCompleteBlock: (() -> Unit)?,
+    private val legacyCallback: HttpCallback?,
+    private val cancelAsFailure: Boolean,
+    private val callbackExecutor: Executor?
+) : CallbackContext {
+
+    private val lock = Any()
+    private val queue = ArrayDeque<() -> Unit>()
+
+    private var draining = false
+    private var completed = false
+    private var cancelEventEmitted = false
+    private var eventCount = 0
+    private var overflowReported = false
+
+    @Volatile
+    private var canceled = false
+
+    /** `CallbackContext.cancel()` 时用于真正打断 OkHttp Call。 */
+    @Volatile
+    var cancelHook: (() -> Unit)? = null
+
+    override val isCanceled: Boolean get() = canceled
+
+    fun markCanceled() {
+        canceled = true
+    }
+
+    // ------------------------------------------------------------ 事件入口
+
+    fun start() {
+        enqueue { onStartBlock?.invoke() }
+    }
+
+    override fun success(code: Int, body: String) {
+        enqueue { dispatchSuccess(code, body) }
+    }
+
+    override fun success(body: String) = success(200, body)
+
+    override fun failure(code: Int, error: String) {
+        enqueue { dispatchFailure(code, error, null) }
+    }
+
+    override fun failure(code: Int, error: String, body: String?) {
+        enqueue { dispatchFailure(code, error, body) }
+    }
+
+    override fun complete() {
+        enqueue { dispatchComplete() }
+    }
+
+    override fun cancel() {
+        markCanceled()
+        cancelHook?.invoke()
+        emitCanceled()
+    }
+
+    /** 请求被取消时由执行器调用（`Call.cancel()` 之后）。 */
+    fun emitCanceled() {
+        enqueue { dispatchCanceled() }
+    }
+
+    // ------------------------------------------------------------ 分发
+
+    private fun dispatchSuccess(code: Int, body: String) {
+        onSuccessBlock?.invoke(code, body)
+        onSuccessWithContext?.invoke(code, body, this)
+        legacyCallback?.onSuccess(code, body)
+    }
+
+    private fun dispatchFailure(code: Int, error: String, body: String?) {
+        onFailureBlock?.invoke(code, error)
+        onFailureWithContext?.invoke(code, error, this)
+        legacyCallback?.onFailure(code, error)
+    }
+
+    private fun dispatchCanceled() {
+        if (cancelEventEmitted) return
+        cancelEventEmitted = true
+
+        // 兼容旧行为：没设置 onCancel 且没开启 cancelAsFailure 时，仍然走 onFailure(-1, "Canceled")
+        if (onCancelBlock == null && !cancelAsFailure) {
+            dispatchFailure(-1, "Canceled", null)
+            return
+        }
+
+        onCancelBlock?.invoke(this)
+        if (cancelAsFailure) {
+            dispatchFailure(-1, "Canceled", null)
+        }
+    }
+
+    private fun dispatchComplete() {
+        if (completed) return
+        completed = true
+        onCompleteBlock?.invoke()
+    }
+
+    // ------------------------------------------------------------ 队列
+
+    private fun enqueue(block: () -> Unit) {
+        val shouldDrain = synchronized(lock) {
+            if (eventCount >= MAX_EVENTS) {
+                if (!overflowReported) {
+                    overflowReported = true
+                    warn("回调事件超过 $MAX_EVENTS 条，后续事件已丢弃（疑似 onSuccess ↔ onFailure 死循环）")
+                }
+                false
+            } else {
+                eventCount++
+                queue.addLast(block)
+                if (draining) {
+                    false
+                } else {
+                    draining = true
+                    true
+                }
+            }
+        }
+        if (shouldDrain) {
+            dispatchDrain()
+        }
+    }
+
+    private fun dispatchDrain() {
+        val executor = callbackExecutor
+        if (executor == null) {
+            drain()
+            return
+        }
+        try {
+            executor.execute { drain() }
+        } catch (t: Throwable) {
+            // 回调线程池已关闭时降级到当前线程，避免事件丢失。
+            drain()
+        }
+    }
+
+    private fun drain() {
+        while (true) {
+            val block = synchronized(lock) {
+                if (queue.isEmpty()) {
+                    draining = false
+                    null
+                } else {
+                    queue.removeFirst()
+                }
+            } ?: return
+
+            try {
+                block()
+            } catch (t: Throwable) {
+                warn("回调抛异常（已隔离）：${t::class.java.simpleName}: ${t.message}")
+            }
+        }
+    }
+
+    private fun warn(message: String) {
+        try {
+            LogSinks.default.log(LogCat.LogLevel.WARN, TAG, message)
+        } catch (t: Throwable) {
+            // ignore
+        }
+    }
+
+    companion object {
+        /** 单请求最多派发的事件数，防止回调互相触发形成死循环。 */
+        const val MAX_EVENTS = 64
+
+        private const val TAG = "HttpUtils-Callback"
+    }
+}
