@@ -1,14 +1,22 @@
 package cn.panda.utils.library.HttpUtils.request
 
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
+import okhttp3.Response
+
 /**
- * SSE (Server-Sent Events) 请求实现（无废弃 API）
+ * SSE (Server-Sent Events) 请求实现。
+ *
+ * H1-4 修复点：
+ * 1. **取消不再触发重连**（原先 `cancel()` 抛出的 IOException 被当成连接失败）；
+ * 2. 解析器按规范支持 `data` / `event` / `id` / `retry` / 注释行 / 多行 data / `[DONE]`；
+ * 3. 只有真正的连接错误才重连，正常 EOF 或 `[DONE]` 直接结束；
+ * 4. 响应体一定关闭；`onClosed` 恰好一次；回调异常不影响流。
  */
 class SseRequestImpl(
     client: okhttp3.OkHttpClient,
     url: String
 ) : BaseRequestBuilder<SseRequest>(client, url), SseRequest {
+
     private var onEventBlock: ((String) -> Unit)? = null
     private var onClosedBlock: (() -> Unit)? = null
     private var maxRetries = 3
@@ -33,18 +41,9 @@ class SseRequestImpl(
 
     // 构建 SSE 请求（核心）
     override fun buildRequest(): Request {
-        // 解析 URL（最新 API）
-        val httpUrl = try {
-            url.toHttpUrl()
-        } catch (e: IllegalArgumentException) {
-            "https://$url".toHttpUrl()
-        }
-
-        // 添加查询参数
-        val urlBuilder = httpUrl.newBuilder()
+        val urlBuilder = resolveUrl().newBuilder()
         queries.forEach { (k, v) -> urlBuilder.addQueryParameter(k, v) }
 
-        // 构建请求（SSE 必须的请求头）
         return Request.Builder()
             .url(urlBuilder.build())
             .header("Accept", "text/event-stream")
@@ -57,58 +56,127 @@ class SseRequestImpl(
 
     // 执行 SSE 请求（支持自动重连）
     override fun execute() {
+        val engine = newEngine()
+        activeEngine = engine
+        engine.start()
+
         executor.execute {
-            var connectAttempt = 0
-
+            var retries = 0
+            var closedNotified = false
             try {
-                while (connectAttempt <= maxRetries || maxRetries == -1) {
+                while (true) {
+                    if (engine.isCanceled) break
                     try {
-                        onStartBlock?.invoke()
-                        val request = buildRequest()
-                        val call = client.newCall(request)
+                        val call = client.newCall(buildRequest())
                         currentCall.set(call)
-                        val response = call.execute()
+                        call.execute().use { response -> consume(response, engine) }
 
-                        if (!response.isSuccessful) {
-                            throw Exception("SSE connection failed: ${response.code}")
-                        }
-
-                        val reader = response.body?.byteStream()?.bufferedReader() ?: return@execute
-                        var line: String?
-
-                        while (reader.readLine().also { line = it } != null) {
-                            if (line.isNullOrEmpty()) continue
-                            if (line!!.startsWith("data: ")) {
-                                val data = line!!.substring(6).trim()
-                                if (data != "[DONE]") {
-                                    onEventBlock?.invoke(data)
-                                } else {
-                                    break
-                                }
-                            }
-                        }
-
-                        onClosedBlock?.invoke()
-                        response.close()
-                        return@execute // 正常结束
-                    } catch (e: Exception) {
-                        connectAttempt++
-                        if (maxRetries == -1 || connectAttempt <= maxRetries) {
-                            Thread.sleep(retryInterval)
-                        } else {
-                            onFailureBlock?.invoke(-1, "Max retries exceeded: ${e.message}")
-                            callback?.onFailure(-1, "Max retries exceeded: ${e.message}")
+                        if (engine.isCanceled) {
+                            engine.emitCanceled()
                             return@execute
                         }
+                        // 正常 EOF 或收到 [DONE]：结束，不重连。
+                        engine.success(200, "")
+                        closedNotified = true
+                        notifyClosed()
+                        return@execute
+                    } catch (e: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        engine.emitCanceled()
+                        return@execute
+                    } catch (e: Exception) {
+                        if (engine.isCanceled) {
+                            engine.emitCanceled()
+                            return@execute
+                        }
+                        retries++
+                        if (maxRetries != -1 && retries > maxRetries) {
+                            engine.failure(-1, "Max retries exceeded: ${e.message}")
+                            return@execute
+                        }
+                        if (retryInterval > 0) {
+                            try {
+                                Thread.sleep(retryInterval)
+                            } catch (interrupted: InterruptedException) {
+                                Thread.currentThread().interrupt()
+                                engine.emitCanceled()
+                                return@execute
+                            }
+                        }
+                    } finally {
+                        currentCall.set(null)
                     }
                 }
             } finally {
-                onCompleteBlock?.invoke()
+                currentCall.set(null)
+                if (!closedNotified) notifyClosed()
+                engine.complete()
             }
         }
     }
 
+    /**
+     * 读取并解析一次连接。收到 `[DONE]` 哨兵会停止派发并返回。
+     */
+    private fun consume(response: Response, engine: CallbackEngine) {
+        if (!response.isSuccessful) {
+            throw IllegalStateException("SSE connection failed: ${response.code}")
+        }
+        val body = response.body ?: throw IllegalStateException("SSE response has no body")
+
+        val dataLines = ArrayList<String>(1)
+        var done = false
+
+        fun dispatch() {
+            if (dataLines.isEmpty()) return
+            val payload = dataLines.joinToString("\n")
+            dataLines.clear()
+            if (payload.trim() == DONE_SENTINEL) {
+                done = true
+                return
+            }
+            try {
+                onEventBlock?.invoke(payload)
+            } catch (t: Throwable) {
+                // 事件回调异常不得中断流
+            }
+        }
+
+        body.charStream().buffered().use { reader ->
+            while (!done && !engine.isCanceled) {
+                val line = reader.readLine() ?: break
+                when {
+                    line.isEmpty() -> dispatch()
+                    line.startsWith(":") -> Unit // 注释 / 心跳
+                    line.startsWith("data:") -> dataLines.add(line.removePrefix("data:").removePrefix(" "))
+                    line.startsWith("event:") -> Unit // 事件类型当前不对外暴露
+                    line.startsWith("id:") -> Unit
+                    line.startsWith("retry:") -> {
+                        line.removePrefix("retry:").trim().toLongOrNull()
+                            ?.let { if (it >= 0) retryInterval = it }
+                    }
+                    else -> Unit
+                }
+            }
+            if (!done) dispatch()
+        }
+
+        if (engine.isCanceled) throw InterruptedException("Canceled")
+    }
+
+    private fun notifyClosed() {
+        try {
+            onClosedBlock?.invoke()
+        } catch (t: Throwable) {
+            // 关闭回调异常不影响请求收尾
+        }
+    }
+
     override fun self(): SseRequest = this
+
+    private companion object {
+        const val DONE_SENTINEL = "[DONE]"
+    }
 }
 
 // SSE 请求接口（保持原有签名）

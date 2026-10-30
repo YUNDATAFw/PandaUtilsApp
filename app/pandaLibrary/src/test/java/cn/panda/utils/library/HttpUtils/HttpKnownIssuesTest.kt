@@ -207,7 +207,6 @@ class HttpKnownIssuesTest : HttpTestSupport() {
 
     // ============================================================ P0 · H1-4
 
-    @Ignore("P0 H1-4: SSE cancel() 被当成连接失败，触发自动重连")
     @Test(timeout = 20_000)
     fun sseCancelMustNotReconnect() {
         server.enqueue(
