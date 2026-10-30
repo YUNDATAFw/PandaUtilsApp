@@ -34,7 +34,11 @@ class CallbackEngine internal constructor(
     private val queue = ArrayDeque<() -> Unit>()
 
     private var draining = false
+
+    @Volatile
     private var completed = false
+
+    @Volatile
     private var cancelEventEmitted = false
     private var eventCount = 0
     private var overflowReported = false
@@ -90,30 +94,47 @@ class CallbackEngine internal constructor(
     // ------------------------------------------------------------ 分发
 
     private fun dispatchSuccess(code: Int, body: String) {
+        if (completed) return
+        if (cancelEventEmitted) {
+            warn("请求已取消，丢弃迟到的成功回调(code=$code)")
+            return
+        }
         onSuccessBlock?.invoke(code, body)
         onSuccessWithContext?.invoke(code, body, this)
         legacyCallback?.onSuccess(code, body)
     }
 
     private fun dispatchFailure(code: Int, error: String, body: String?) {
+        if (completed) return
+        if (cancelEventEmitted) {
+            warn("请求已取消，丢弃迟到的失败回调(code=$code)")
+            return
+        }
+        invokeFailure(code, error)
+    }
+
+    private fun invokeFailure(code: Int, error: String) {
         onFailureBlock?.invoke(code, error)
         onFailureWithContext?.invoke(code, error, this)
         legacyCallback?.onFailure(code, error)
     }
 
     private fun dispatchCanceled() {
+        // 请求已经结束（回调全部派发完）后再到的 cancel 是 no-op，
+        // 否则「响应刚好读完 + 用户点取消」会同时报告成功和失败。
+        if (completed) return
         if (cancelEventEmitted) return
         cancelEventEmitted = true
 
         // 兼容旧行为：没设置 onCancel 且没开启 cancelAsFailure 时，仍然走 onFailure(-1, "Canceled")
         if (onCancelBlock == null && !cancelAsFailure) {
-            dispatchFailure(-1, "Canceled", null)
+            invokeFailure(-1, "Canceled")
             return
         }
 
         onCancelBlock?.invoke(this)
         if (cancelAsFailure) {
-            dispatchFailure(-1, "Canceled", null)
+            invokeFailure(-1, "Canceled")
         }
     }
 

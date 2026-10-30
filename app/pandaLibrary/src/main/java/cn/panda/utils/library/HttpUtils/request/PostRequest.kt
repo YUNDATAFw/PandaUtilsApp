@@ -178,9 +178,7 @@ class PostRequestImpl(
         // 构建最终请求
         return Request.Builder()
             .url(urlBuilder.build())
-            // 直接添加 headers（无废弃 API）
-            .apply { headers.forEach { (k, v) -> header(k, v) } }
-            .tag(tag)
+            .applyCommonConfig()
             .post(requestBody)
             .build()
     }

@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * 未写成用例的缺陷（难以确定性复现，仅记录）：
  * - **P0 / H1-1** `SimpleDateFormat` 实例被多线程共享（`LogCat.dateFormat`），并发格式化会错乱；
  * - **P0 / H1-2** 静态 `newCachedThreadPool()` 无上限、绕过 Dispatcher，无法限流；
- * - **P1 / H1-6** `stream()` 读完不关闭 `Response`（连接泄漏），无法从外部断言，靠 code review + 后续 `Event` 计数验证；
+ * - **P1 / H1-6** `stream()` 读完不关闭 `Response`（连接泄漏）：已随 H1-6 修复，靠 `response.close()` 保证；
  * - **P2 / H2-4** 反射组 JSON 会把 Kotlin 合成字段（如 `$stable`）写进请求体；
  * - **P2 / H4-3** `trustAllCertificates()` 无 debug 限制。
  */
@@ -258,7 +258,6 @@ class HttpKnownIssuesTest : HttpTestSupport() {
 
     // ============================================================ P1 · H1-6
 
-    @Ignore("P1 H1-6: closeConnection(true) 只是存了字段，从未写入请求头")
     @Test(timeout = 15_000)
     fun closeConnectionMustSendHeader() {
         enqueue(code = 200, body = "ok")
@@ -271,7 +270,6 @@ class HttpKnownIssuesTest : HttpTestSupport() {
         assertEquals("close", recorded.getHeader("Connection"))
     }
 
-    @Ignore("P1 H1-6: asSse() 新建 SseRequestImpl，header/query/tag 全部丢失")
     @Test(timeout = 15_000)
     fun asSseMustForwardHeadersAndQueries() {
         enqueue(code = 200, body = "data: x\n\n", contentType = "text/event-stream")
@@ -290,7 +288,6 @@ class HttpKnownIssuesTest : HttpTestSupport() {
         assertTrue("query 丢失", recorded.path?.contains("token=abc") == true)
     }
 
-    @Ignore("P1 H1-6: stream() 用 bytesRead < buffer.size 判断结束，8192 对齐的 body 会把中间块误判为最后一块")
     @Test(timeout = 15_000)
     fun streamIsLastMustBeTrueOnlyAtEof() {
         val chunk = ByteArray(8192) { 'a'.code.toByte() }

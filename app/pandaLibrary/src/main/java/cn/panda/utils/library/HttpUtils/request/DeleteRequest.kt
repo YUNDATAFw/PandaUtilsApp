@@ -83,8 +83,7 @@ class DeleteRequestImpl(
         // 构建请求
         val requestBuilder = Request.Builder()
             .url(urlBuilder.build())
-            .apply { headers.forEach { (k, v) -> header(k, v) } }
-            .tag(tag)
+            .applyCommonConfig()
 
         // 带请求体的 DELETE
         jsonBody?.let { json ->

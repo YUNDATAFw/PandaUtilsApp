@@ -87,9 +87,7 @@ class DownloadRequestImpl(
         // 构建请求
         val requestBuilder = Request.Builder()
             .url(urlBuilder.build())
-            // 直接添加 headers（无废弃 API）
-            .apply { headers.forEach { (k, v) -> header(k, v) } }
-            .tag(tag)
+            .applyCommonConfig()
             .get()
 
         // 断点续传：添加 Range 请求头

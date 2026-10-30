@@ -2,17 +2,22 @@ package cn.panda.utils.library.HttpUtils.request
 
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
-import okhttp3.ResponseBody
-import org.json.JSONException
-import org.json.JSONObject
+import okhttp3.Response
 
 /**
- * GET 请求实现（完全使用 OkHttp 4.x 最新 API）
+ * GET 请求实现。
+ *
+ * H1-6 修复点：
+ * 1. `closeConnection(true)` 真正写入 `Connection: close`（原先只是存字段）；
+ * 2. `asSse()` 完整转发 header / query / tag / 回调（原先新建实例后全部丢失）；
+ * 3. `stream()` 用「读空判定」而不是 `bytesRead < buffer.size` 判断最后一块，
+ *    并且读完必定关闭响应体，不再泄漏连接。
  */
 class GetRequestImpl(
     client: okhttp3.OkHttpClient,
     url: String
 ) : BaseRequestBuilder<GetRequest>(client, url), GetRequest {
+
     private var streamEnabled = false
     private var onDataChunkBlock: ((ByteArray, Boolean) -> Unit)? = null
 
@@ -28,79 +33,76 @@ class GetRequestImpl(
     }
 
     override fun asSse(): SseRequest {
-        header("Accept", "text/event-stream")
-        return SseRequestImpl(client, url)
+        val sse = SseRequestImpl(client, url)
+        // 先复制通用配置，再补 SSE 默认头（避免被复制覆盖）。
+        copyConfigTo(sse)
+        sse.header("Accept", "text/event-stream")
+        return sse
     }
 
-    // 构建 GET 请求（核心：无任何废弃 API）
+    // 构建 GET 请求
     override fun buildRequest(): Request {
-        // 1. 解析 URL（使用 OkHttp 4.x 扩展函数 toHttpUrl()）
         val httpUrl = try {
             url.toHttpUrl()
         } catch (e: IllegalArgumentException) {
-            // 兼容无协议的 URL
             "https://$url".toHttpUrl()
         }
 
-        // 2. 添加查询参数
         val urlBuilder = httpUrl.newBuilder()
         queries.forEach { (k, v) -> urlBuilder.addQueryParameter(k, v) }
 
-        // 3. 构建请求（使用最新 Headers.Builder）
-        val requestBuilder = Request.Builder()
+        return Request.Builder()
             .url(urlBuilder.build())
             .get()
-
-        // 4. 添加请求头（直接构建，无废弃 API）
-        headers.forEach { (k, v) -> requestBuilder.header(k, v) }
-        tag?.let { requestBuilder.tag(it) }
-
-        return requestBuilder.build()
+            .applyCommonConfig()
+            .build()
     }
 
-    // 执行请求（支持流式响应）
-    override fun execute() {
-        if (streamEnabled && onDataChunkBlock != null) {
-            executor.execute {
-                try {
-                    onStartBlock?.invoke()
-                    val request = buildRequest()
-                    val call = client.newCall(request)
-                    currentCall.set(call)
-                    val response = call.execute()
-
-                    if (response.isSuccessful) {
-                        val body = response.body ?: return@execute
-                        val inputStream = body.byteStream()
-                        val buffer = ByteArray(8192)
-                        var bytesRead: Int
-
-                        // 流式读取数据
-                        while (inputStream.read(buffer).also { bytesRead = it } != -1) {
-                            val isLast = bytesRead < buffer.size
-                            onDataChunkBlock?.invoke(buffer.copyOf(bytesRead), isLast)
-                        }
-                        onDataChunkBlock?.invoke(ByteArray(0), true)
-                        onSuccessBlock?.invoke(response.code, "")
-                        callback?.onSuccess(response.code, "")
-                    } else {
-                        onFailureBlock?.invoke(response.code, response.message)
-                        callback?.onFailure(response.code, response.message)
-                    }
-                } catch (e: Exception) {
-                    onFailureBlock?.invoke(-1, e.message ?: "Stream error")
-                    callback?.onFailure(-1, e.message ?: "Stream error")
-                } finally {
-                    currentCall.set(null)
-                    onCompleteBlock?.invoke()
-                }
-            }
-        } else {
-            super.execute()
+    /**
+     * 流式响应：按块回调，最后一块（EOF 前的那一块）标记 `isLast = true`。
+     *
+     * 实现要点：多读一块做前瞻，只有「再读一次是 EOF」时才把当前块标记为最后一块，
+     * 因此 8192 字节对齐的 body 也不会误判。
+     */
+    override fun handleResponse(engine: CallbackEngine, response: Response) {
+        val streamBlock = onDataChunkBlock
+        if (!streamEnabled || streamBlock == null) {
+            super.handleResponse(engine, response)
+            return
         }
+
+        if (!response.isSuccessful) {
+            engine.failure(response.code, response.message)
+            return
+        }
+
+        val body = response.body
+        if (body == null) {
+            engine.success(response.code, "")
+            return
+        }
+
+        body.byteStream().use { input ->
+            val buffer = ByteArray(STREAM_BUFFER_SIZE)
+            var current = input.read(buffer)
+            while (current != -1) {
+                val chunk = buffer.copyOf(current)
+                val next = input.read(buffer)
+                val isLast = next == -1
+                streamBlock(chunk, isLast)
+                if (isLast) break
+                current = next
+            }
+        }
+
+        engine.success(response.code, "")
     }
 
     override fun self(): GetRequest = this
+
+    private companion object {
+        const val STREAM_BUFFER_SIZE = 8192
+    }
 }
 
 // GET 请求接口（保持原有签名）

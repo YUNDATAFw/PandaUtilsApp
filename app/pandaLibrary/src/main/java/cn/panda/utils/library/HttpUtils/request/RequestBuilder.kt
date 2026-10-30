@@ -2,6 +2,7 @@ package cn.panda.utils.library.HttpUtils.request
 
 import cn.panda.utils.library.HttpUtils.response.CallbackContext
 import cn.panda.utils.library.HttpUtils.response.HttpCallback
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import java.io.IOException
 import java.util.concurrent.Executor
@@ -142,6 +143,49 @@ abstract class BaseRequestBuilder<T : RequestBuilder<T>>(
     protected abstract fun self(): T
     protected abstract fun buildRequest(): Request
 
+    // ------------------------------------------------------------ 公共构建辅助
+
+    /** 解析 URL，无协议时按 `https://` 补全。 */
+    protected fun resolveUrl(raw: String = url): okhttp3.HttpUrl {
+        return try {
+            raw.toHttpUrl()
+        } catch (e: IllegalArgumentException) {
+            "https://$raw".toHttpUrl()
+        }
+    }
+
+    /**
+     * 统一的请求头 / tag / 连接控制写入点。
+     *
+     * 注意：`Connection: close` 必须显式写入请求头，仅存字段对 OkHttp 无效（H1-6）。
+     */
+    protected fun Request.Builder.applyCommonConfig(): Request.Builder {
+        headers.forEach { (k, v) -> header(k, v) }
+        if (closeConnection) {
+            header("Connection", "close")
+        }
+        tag?.let { tag(it) }
+        return this
+    }
+
+    /** 把当前构建器的全部配置复制到另一个构建器（`asSse()` 等派生场景使用）。 */
+    protected fun copyConfigTo(target: BaseRequestBuilder<*>) {
+        target.headers.putAll(this.headers)
+        target.queries.putAll(this.queries)
+        target.tag = this.tag
+        target.closeConnection = this.closeConnection
+        target.onStartBlock = this.onStartBlock
+        target.onSuccessBlock = this.onSuccessBlock
+        target.onSuccessWithContextBlock = this.onSuccessWithContextBlock
+        target.onFailureBlock = this.onFailureBlock
+        target.onFailureWithContextBlock = this.onFailureWithContextBlock
+        target.onCancelBlock = this.onCancelBlock
+        target.cancelAsFailureEnabled = this.cancelAsFailureEnabled
+        target.callbackExecutor = this.callbackExecutor
+        target.callback = this.callback
+        target.onCompleteBlock = this.onCompleteBlock
+    }
+
     /** 为当前请求创建一个新的事件队列（子类自管执行时也可复用）。 */
     protected fun newEngine(): CallbackEngine = CallbackEngine(
         onStartBlock = onStartBlock,
@@ -183,7 +227,11 @@ abstract class BaseRequestBuilder<T : RequestBuilder<T>>(
             currentCall.get()?.cancel()
             currentCall.compareAndSet(call, null)
         }
+        enqueue(call, engine)
+    }
 
+    /** 把 [call] 交给 OkHttp Dispatcher 异步执行（D1）。 */
+    protected fun enqueue(call: okhttp3.Call, engine: CallbackEngine) {
         call.enqueue(object : okhttp3.Callback {
             override fun onFailure(call: okhttp3.Call, e: IOException) {
                 currentCall.compareAndSet(call, null)
@@ -198,12 +246,12 @@ abstract class BaseRequestBuilder<T : RequestBuilder<T>>(
             override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
                 currentCall.compareAndSet(call, null)
                 try {
-                    if (response.isSuccessful) {
-                        val body = response.body?.string() ?: ""
-                        engine.success(response.code, body)
+                    handleResponse(engine, response)
+                } catch (e: IOException) {
+                    if (engine.isCanceled) {
+                        engine.emitCanceled()
                     } else {
-                        // 非 2xx 默认进 onFailure；errorBody 的透传在 H2-1 落地。
-                        engine.failure(response.code, response.message)
+                        engine.failure(-1, e.message ?: "Read response failed")
                     }
                 } catch (e: Exception) {
                     engine.failure(-1, e.message ?: "Read response failed")
@@ -213,6 +261,20 @@ abstract class BaseRequestBuilder<T : RequestBuilder<T>>(
                 engine.complete()
             }
         })
+    }
+
+    /**
+     * 默认响应处理：2xx 读取全部 body 交给 `onSuccess`；其余走 `onFailure`。
+     *
+     * 子类（流式 / 下载 / SSE）可覆写。Response 由 [enqueue] 统一关闭。
+     */
+    protected open fun handleResponse(engine: CallbackEngine, response: okhttp3.Response) {
+        if (response.isSuccessful) {
+            engine.success(response.code, response.body?.string() ?: "")
+        } else {
+            // 非 2xx 默认进 onFailure；errorBody 的透传在 H2-1 落地。
+            engine.failure(response.code, response.message)
+        }
     }
 }
 

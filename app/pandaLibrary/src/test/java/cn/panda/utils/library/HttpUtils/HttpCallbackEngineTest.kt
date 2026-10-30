@@ -173,6 +173,57 @@ class HttpCallbackEngineTest : HttpTestSupport() {
     }
 
     @Test(timeout = 10_000)
+    fun cancelAfterCompletionIsNoOp() {
+        val cancels = AtomicInteger(0)
+        val failures = AtomicInteger(0)
+        val successes = AtomicInteger(0)
+        val done = CountDownLatch(1)
+
+        val e = engine(
+            onSuccess = { _, _ -> successes.incrementAndGet() },
+            onFailure = { _, _ -> failures.incrementAndGet() },
+            onCancel = { cancels.incrementAndGet() },
+            onComplete = { done.countDown() }
+        )
+
+        e.start()
+        e.success(200, "ok")
+        e.complete()
+
+        assertTrue(done.await(5, TimeUnit.SECONDS))
+        // 模拟「响应刚读完 + 用户点取消」的竞态
+        e.emitCanceled()
+
+        assertEquals(1, successes.get())
+        assertEquals("已完成后再取消不得追加 onCancel", 0, cancels.get())
+        assertEquals("已完成后再取消不得追加 onFailure", 0, failures.get())
+    }
+
+    @Test(timeout = 10_000)
+    fun lateSuccessAfterCancelIsDropped() {
+        val cancels = AtomicInteger(0)
+        val successes = AtomicInteger(0)
+        val failures = AtomicInteger(0)
+
+        val e = engine(
+            onSuccess = { _, _ -> successes.incrementAndGet() },
+            onFailure = { _, _ -> failures.incrementAndGet() },
+            onCancel = { cancels.incrementAndGet() }
+        )
+
+        e.start()
+        e.cancel()
+        // OkHttp 取消后仍可能读到已缓冲的响应
+        e.success(200, "buffered")
+        e.failure(-1, "socket closed")
+        e.complete()
+
+        assertEquals(1, cancels.get())
+        assertEquals(0, successes.get())
+        assertEquals("取消后的失败事件已被 onCancel 代表，不应重复报告", 0, failures.get())
+    }
+
+    @Test(timeout = 10_000)
     fun callbackExecutorRunsEventsOffCallerThread() {
         val caller = Thread.currentThread().name
         val pool = Executors.newSingleThreadExecutor { r -> Thread(r, "engine-executor") }

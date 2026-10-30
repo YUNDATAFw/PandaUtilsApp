@@ -108,8 +108,7 @@ class PutRequestImpl(
         // 构建最终请求
         return Request.Builder()
             .url(urlBuilder.build())
-            .apply { headers.forEach { (k, v) -> header(k, v) } }
-            .tag(tag)
+            .applyCommonConfig()
             .put(requestBody)
             .build()
     }

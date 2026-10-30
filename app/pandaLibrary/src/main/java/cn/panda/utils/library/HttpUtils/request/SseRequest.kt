@@ -50,9 +50,7 @@ class SseRequestImpl(
             .header("Accept", "text/event-stream")
             .header("Cache-Control", "no-cache")
             .header("Connection", "keep-alive")
-            // 直接添加 headers（无废弃 API）
-            .apply { headers.forEach { (k, v) -> header(k, v) } }
-            .tag(tag)
+            .applyCommonConfig()
             .get()
             .build()
     }
