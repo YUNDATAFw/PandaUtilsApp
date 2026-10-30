@@ -215,7 +215,6 @@ class HttpKnownIssuesTest : HttpTestSupport() {
 
     // ============================================================ P1 · H1-5
 
-    @Ignore("P1 H1-5: onSuccess 抛异常会落进 catch 块，再触发一次 onFailure")
     @Test(timeout = 15_000)
     fun callbackExceptionMustNotTriggerOnFailure() {
         enqueue(code = 200, body = "ok")
@@ -233,16 +232,19 @@ class HttpKnownIssuesTest : HttpTestSupport() {
         assertEquals("用户回调异常不得触发 onFailure", 0, failures.get())
     }
 
-    @Ignore("P1 H1-5 / D11: 嵌套回调尚未实现（需要 CallbackContext），完成次数只能靠 code review 保证")
     @Test(timeout = 15_000)
     fun nestedCallbackMustCompleteExactlyOnce() {
         enqueue(code = 200, body = "ok")
 
         val completes = AtomicInteger(0)
+        val failures = AtomicInteger(0)
         val done = CountDownLatch(1)
 
         http.get(url("/nested"))
-            .onSuccess { _, _ -> /* D11 落地后改为 ctx.failure(...) 触发嵌套 */ }
+            .onSuccess { _, _, ctx -> ctx.failure(418, "forwarded") }
+            .onFailure { code, _ ->
+                if (code == 418) failures.incrementAndGet()
+            }
             .onComplete {
                 completes.incrementAndGet()
                 done.countDown()
@@ -250,7 +252,8 @@ class HttpKnownIssuesTest : HttpTestSupport() {
             .execute()
 
         assertTrue(done.await(10, TimeUnit.SECONDS))
-        assertEquals(1, completes.get())
+        assertEquals("嵌套转发必须送达", 1, failures.get())
+        assertEquals("onComplete 必须恰好一次", 1, completes.get())
     }
 
     // ============================================================ P1 · H1-6
