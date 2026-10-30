@@ -16,7 +16,8 @@ import javax.net.ssl.X509TrustManager
 
 // 确保类的构造函数和成员变量可见性正确
 class HttpClient private constructor(
-    private val client: OkHttpClient // 非空类型，确保传入的client一定不为null
+    private val client: OkHttpClient, // 非空类型，确保传入的client一定不为null
+    private val baseUrl: String? = null
 ) {
     companion object {
         @JvmStatic
@@ -27,13 +28,31 @@ class HttpClient private constructor(
     }
 
     // 所有请求方法：确保返回的RequestImpl都能正确接收非空的client
-    fun get(url: String): GetRequest = GetRequestImpl(client, url)
-    fun post(url: String): PostRequest = PostRequestImpl(client, url)
-    fun put(url: String): PutRequest = PutRequestImpl(client, url)
-    fun delete(url: String): DeleteRequest = DeleteRequestImpl(client, url)
-    fun download(url: String): DownloadRequest = DownloadRequestImpl(client, url)
-    fun sse(url: String): SseRequest = SseRequestImpl(client, url)
-    fun webSocket(url: String): WebSocketRequest = WebSocketRequestImpl(client, url)
+    fun get(url: String): GetRequest = GetRequestImpl(client, absoluteUrl(url))
+    fun post(url: String): PostRequest = PostRequestImpl(client, absoluteUrl(url))
+    fun put(url: String): PutRequest = PutRequestImpl(client, absoluteUrl(url))
+    fun delete(url: String): DeleteRequest = DeleteRequestImpl(client, absoluteUrl(url))
+    fun download(url: String): DownloadRequest = DownloadRequestImpl(client, absoluteUrl(url))
+    fun sse(url: String): SseRequest = SseRequestImpl(client, absoluteUrl(url))
+    fun webSocket(url: String): WebSocketRequest = WebSocketRequestImpl(client, absoluteUrl(url))
+
+    /**
+     * H2-2：相对路径拼接 `baseUrl`。
+     *
+     * - 绝对地址（`http://` / `https://` / `ws://` / `wss://`）原样使用；
+     * - 相对路径（`/user` 或 `user`）拼成 `baseUrl + "/" + path`；
+     * - 没有配置 `baseUrl` 时原样返回（由 `resolveUrl()` 兜底补 `https://`）。
+     */
+    private fun absoluteUrl(url: String): String {
+        val base = baseUrl?.takeIf { it.isNotBlank() } ?: return url
+        val lower = url.lowercase()
+        if (lower.startsWith("http://") || lower.startsWith("https://") ||
+            lower.startsWith("ws://") || lower.startsWith("wss://")
+        ) {
+            return url
+        }
+        return base.trimEnd('/') + "/" + url.trimStart('/')
+    }
 
     /** 关闭客户端，取消所有在途请求并释放连接池 / 缓存。 */
     @JvmOverloads
@@ -76,6 +95,18 @@ class HttpClient private constructor(
         private var cache: Cache? = null
         private var proxy: Proxy? = null
         private var proxyAuthenticator: Authenticator? = null
+
+        // ---- H2-2 新增能力
+        private var cookieJar: CookieJar? = null
+        private var authenticator: Authenticator? = null
+        private var callTimeout: Long = 0L
+        private var pingInterval: Long = 0L
+        private val networkInterceptors: MutableList<Interceptor> = mutableListOf()
+        private var dispatcher: Dispatcher? = null
+        private var maxRequests: Int = 64
+        private var maxRequestsPerHost: Int = 5
+        private var baseUrl: String? = null
+        private val defaultHeaders: MutableMap<String, String> = mutableMapOf()
 
         // 所有链式调用方法保持不变，确保返回Builder自身
         fun connectTimeout(seconds: Long): Builder {
@@ -183,6 +214,76 @@ class HttpClient private constructor(
             return this
         }
 
+        // ------------------------------------------------------------ H2-2
+
+        /** Cookie 容器（H2-2）：跨请求携带 cookie，可直接用 [MemoryCookieJar]。 */
+        fun cookieJar(cookieJar: CookieJar): Builder {
+            this.cookieJar = cookieJar
+            return this
+        }
+
+        /** 401 认证挑战处理器（H2-2）。 */
+        fun authenticator(authenticator: Authenticator): Builder {
+            this.authenticator = authenticator
+            return this
+        }
+
+        /** 整次调用超时（秒，H2-2）：覆盖 DNS + 连接 + 写 + 读；0 表示不限制。 */
+        fun callTimeout(seconds: Long): Builder {
+            this.callTimeout = seconds
+            return this
+        }
+
+        /** WebSocket 心跳间隔（秒，H2-2）；0 表示关闭心跳。 */
+        fun pingInterval(seconds: Long): Builder {
+            this.pingInterval = seconds
+            return this
+        }
+
+        /** 网络层拦截器（H2-2）：能看到重定向 / 重试后的真实网络请求。 */
+        fun addNetworkInterceptor(interceptor: Interceptor): Builder {
+            networkInterceptors.add(interceptor)
+            return this
+        }
+
+        /** 自定义 Dispatcher（H2-2）。 */
+        fun dispatcher(dispatcher: Dispatcher): Builder {
+            this.dispatcher = dispatcher
+            return this
+        }
+
+        /** 全局并发上限（D1，默认 64）。 */
+        fun maxRequests(count: Int): Builder {
+            require(count > 0) { "maxRequests must be > 0" }
+            this.maxRequests = count
+            return this
+        }
+
+        /** 单主机并发上限（D1，默认 5）。 */
+        fun maxRequestsPerHost(count: Int): Builder {
+            require(count > 0) { "maxRequestsPerHost must be > 0" }
+            this.maxRequestsPerHost = count
+            return this
+        }
+
+        /** 基础地址（H2-2）：相对路径会拼成 `baseUrl + "/" + path`。 */
+        fun baseUrl(baseUrl: String): Builder {
+            this.baseUrl = baseUrl
+            return this
+        }
+
+        /** 单个默认请求头（H2-2）：请求本身没设置同名头时才生效。 */
+        fun defaultHeader(name: String, value: String): Builder {
+            defaultHeaders[name] = value
+            return this
+        }
+
+        /** 批量默认请求头（H2-2）。 */
+        fun defaultHeaders(headers: Map<String, String>): Builder {
+            defaultHeaders.putAll(headers)
+            return this
+        }
+
         fun build(): HttpClient {
             // 修复点1：显式创建ConnectionPool，避免类型推导问题
             val connectionPool = ConnectionPool(
@@ -216,8 +317,45 @@ class HttpClient private constructor(
             cache?.let { okHttpBuilder.cache(it) }
             proxy?.let { okHttpBuilder.proxy(it) }
             proxyAuthenticator?.let { okHttpBuilder.proxyAuthenticator(it) }
+            cookieJar?.let { okHttpBuilder.cookieJar(it) }
+            authenticator?.let { okHttpBuilder.authenticator(it) }
 
-            return HttpClient(okHttpBuilder.build())
+            // H2-2：并发限制（D1）
+            val effectiveDispatcher = dispatcher ?: Dispatcher().also {
+                it.maxRequests = maxRequests
+                it.maxRequestsPerHost = maxRequestsPerHost
+            }
+            okHttpBuilder.dispatcher(effectiveDispatcher)
+
+            // H2-2：整次调用超时 / WebSocket 心跳
+            if (callTimeout > 0L) {
+                okHttpBuilder.callTimeout(callTimeout, TimeUnit.SECONDS)
+            }
+            if (pingInterval > 0L) {
+                okHttpBuilder.pingInterval(pingInterval, TimeUnit.SECONDS)
+            }
+
+            // H2-2：网络层拦截器
+            networkInterceptors.forEach { interceptor ->
+                okHttpBuilder.addNetworkInterceptor(interceptor)
+            }
+
+            // H2-2：默认请求头（请求已设置同名头时以请求为准）
+            if (defaultHeaders.isNotEmpty()) {
+                val headers = defaultHeaders.toMap()
+                okHttpBuilder.addInterceptor { chain ->
+                    val request = chain.request()
+                    val builder = request.newBuilder()
+                    headers.forEach { (name, value) ->
+                        if (request.header(name) == null) {
+                            builder.header(name, value)
+                        }
+                    }
+                    chain.proceed(builder.build())
+                }
+            }
+
+            return HttpClient(okHttpBuilder.build(), baseUrl)
         }
     }
 }

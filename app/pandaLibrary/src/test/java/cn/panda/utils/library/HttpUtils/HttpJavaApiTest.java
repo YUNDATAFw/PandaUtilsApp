@@ -5,6 +5,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import cn.panda.utils.library.HttpUtils.client.MemoryCookieJar;
 import cn.panda.utils.library.HttpUtils.java.CompleteListener;
 import cn.panda.utils.library.HttpUtils.java.FailureListener;
 import cn.panda.utils.library.HttpUtils.java.FailureWithBodyListener;
@@ -16,6 +17,7 @@ import cn.panda.utils.library.HttpUtils.java.SuccessPredicate;
 import cn.panda.utils.library.HttpUtils.response.HttpCallback;
 import cn.panda.utils.library.HttpUtils.response.HttpResponse;
 import cn.panda.utils.library.HttpUtils.response.ProgressListener;
+import okhttp3.Dispatcher;
 import okhttp3.MediaType;
 import okhttp3.MultipartBody;
 import okhttp3.mockwebserver.MockResponse;
@@ -429,5 +431,24 @@ public class HttpJavaApiTest {
         // ---- Java 门面的其它入口
         HttpClientJava.create();
         HttpClientJava.create((HttpClientConfig) builder -> builder.connectTimeout(3));
+
+        // ---- H2-2 客户端级配置（J6：签名一断就编译失败）
+        HttpClientJava configured = HttpClientJava.builder()
+                .connectTimeout(5)
+                .readTimeout(5)
+                .writeTimeout(5)
+                .cookieJar(new MemoryCookieJar())
+                .authenticator((route, response) -> null)
+                .callTimeout(30)
+                .pingInterval(15)
+                .addNetworkInterceptor(chain -> chain.proceed(chain.request()))
+                .dispatcher(new Dispatcher())
+                .maxRequests(32)
+                .maxRequestsPerHost(4)
+                .baseUrl("https://example.com")
+                .defaultHeader("X-App", "demo")
+                .defaultHeaders(map)
+                .build();
+        configured.shutdown();
     }
 }

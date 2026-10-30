@@ -112,6 +112,18 @@ class HttpClientJava private constructor(private val client: HttpClient) {
         private var proxy: Proxy? = null
         private var proxyAuthenticator: Authenticator? = null
 
+        // ---- H2-2 新增能力
+        private var cookieJar: CookieJar? = null
+        private var authenticator: Authenticator? = null
+        private var callTimeout: Long = 0L
+        private var pingInterval: Long = 0L
+        private val networkInterceptors = mutableListOf<Interceptor>()
+        private var dispatcher: Dispatcher? = null
+        private var maxRequests: Int = 64
+        private var maxRequestsPerHost: Int = 5
+        private var baseUrl: String? = null
+        private val defaultHeaders = mutableMapOf<String, String>()
+
         fun connectTimeout(seconds: Long): Builder {
             connectTimeout = seconds
             return this
@@ -217,6 +229,76 @@ class HttpClientJava private constructor(private val client: HttpClient) {
             return this
         }
 
+        // ------------------------------------------------------------ H2-2
+
+        /** Cookie 容器（H2-2）：跨请求携带 cookie。 */
+        fun cookieJar(cookieJar: CookieJar): Builder {
+            this.cookieJar = cookieJar
+            return this
+        }
+
+        /** 401 认证挑战处理器（H2-2）。 */
+        fun authenticator(authenticator: Authenticator): Builder {
+            this.authenticator = authenticator
+            return this
+        }
+
+        /** 整次调用超时（秒，H2-2）；0 表示不限制。 */
+        fun callTimeout(seconds: Long): Builder {
+            this.callTimeout = seconds
+            return this
+        }
+
+        /** WebSocket 心跳间隔（秒，H2-2）；0 表示关闭心跳。 */
+        fun pingInterval(seconds: Long): Builder {
+            this.pingInterval = seconds
+            return this
+        }
+
+        /** 网络层拦截器（H2-2）。 */
+        fun addNetworkInterceptor(interceptor: Interceptor): Builder {
+            networkInterceptors.add(interceptor)
+            return this
+        }
+
+        /** 自定义 Dispatcher（H2-2）。 */
+        fun dispatcher(dispatcher: Dispatcher): Builder {
+            this.dispatcher = dispatcher
+            return this
+        }
+
+        /** 全局并发上限（D1，默认 64）。 */
+        fun maxRequests(count: Int): Builder {
+            require(count > 0) { "maxRequests must be > 0" }
+            this.maxRequests = count
+            return this
+        }
+
+        /** 单主机并发上限（D1，默认 5）。 */
+        fun maxRequestsPerHost(count: Int): Builder {
+            require(count > 0) { "maxRequestsPerHost must be > 0" }
+            this.maxRequestsPerHost = count
+            return this
+        }
+
+        /** 基础地址（H2-2）：相对路径会拼成 `baseUrl + "/" + path`。 */
+        fun baseUrl(baseUrl: String): Builder {
+            this.baseUrl = baseUrl
+            return this
+        }
+
+        /** 单个默认请求头（H2-2）。 */
+        fun defaultHeader(name: String, value: String): Builder {
+            defaultHeaders[name] = value
+            return this
+        }
+
+        /** 批量默认请求头（H2-2）。 */
+        fun defaultHeaders(headers: Map<String, String>): Builder {
+            defaultHeaders.putAll(headers)
+            return this
+        }
+
         fun build(): HttpClientJava {
             val kotlinClient = HttpClient.Builder().apply {
                 connectTimeout(connectTimeout)
@@ -235,6 +317,16 @@ class HttpClientJava private constructor(private val client: HttpClient) {
                 cache?.let { cache(it) }
                 proxy?.let { proxy(it) }
                 proxyAuthenticator?.let { proxyAuthenticator(it) }
+                cookieJar?.let { cookieJar(it) }
+                authenticator?.let { authenticator(it) }
+                callTimeout(callTimeout)
+                pingInterval(pingInterval)
+                networkInterceptors.forEach { addNetworkInterceptor(it) }
+                dispatcher?.let { dispatcher(it) }
+                maxRequests(maxRequests)
+                maxRequestsPerHost(maxRequestsPerHost)
+                baseUrl?.let { baseUrl(it) }
+                defaultHeaders.forEach { (name, value) -> defaultHeader(name, value) }
             }.build()
             return HttpClientJava(kotlinClient)
         }
