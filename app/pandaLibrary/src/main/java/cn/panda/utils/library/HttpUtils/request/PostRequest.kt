@@ -94,19 +94,19 @@ class PostRequestImpl(
         return this
     }
 
-    override fun file(name: String, file: File, listener: ProgressListener): PostRequest {
+    override fun fileWithProgress(name: String, file: File, listener: ProgressListener): PostRequest {
         clearJsonBody()
         files.add(FilePart(name, file, listener = listener))
         return this
     }
 
-    override fun file(name: String, filename: String, file: File, mediaType: MediaType?): PostRequest {
+    override fun fileWithFilename(name: String, filename: String, file: File, mediaType: MediaType?): PostRequest {
         clearJsonBody()
         files.add(FilePart(name, file, filename, mediaType))
         return this
     }
 
-    override fun file(name: String, filename: String, file: File, listener: ProgressListener): PostRequest {
+    override fun fileWithFilenameAndProgress(name: String, filename: String, file: File, listener: ProgressListener): PostRequest {
         clearJsonBody()
         files.add(FilePart(name, file, filename, listener = listener))
         return this
@@ -269,7 +269,7 @@ class PostRequestImpl(
             builder.addFormDataPart(name, filename, body)
         }
 
-        override fun file(name: String, filename: String, file: File, listener: ProgressListener) {
+        override fun fileWithProgress(name: String, filename: String, file: File, listener: ProgressListener) {
             val body = ProgressRequestBody(file, "application/octet-stream".toMediaType(), listener)
             builder.addFormDataPart(name, filename, body)
         }
@@ -292,9 +292,9 @@ interface PostRequest : RequestBuilder<PostRequest> {
     fun json(json: String): PostRequest
     fun json(body: Any): PostRequest
     fun file(name: String, file: File, mediaType: MediaType? = null): PostRequest
-    fun file(name: String, file: File, listener: ProgressListener): PostRequest
-    fun file(name: String, filename: String, file: File, mediaType: MediaType? = null): PostRequest
-    fun file(name: String, filename: String, file: File, listener: ProgressListener): PostRequest
+    fun fileWithProgress(name: String, file: File, listener: ProgressListener): PostRequest
+    fun fileWithFilename(name: String, filename: String, file: File, mediaType: MediaType? = null): PostRequest
+    fun fileWithFilenameAndProgress(name: String, filename: String, file: File, listener: ProgressListener): PostRequest
     fun bytes(name: String, filename: String, bytes: ByteArray): PostRequest
     fun multipart(body: MultipartBody): PostRequest
     fun multipart(block: MultipartBuilder.() -> Unit): PostRequest
@@ -305,6 +305,6 @@ interface PostRequest : RequestBuilder<PostRequest> {
 interface MultipartBuilder {
     fun field(name: String, value: String)
     fun file(name: String, filename: String, file: File, mediaType: MediaType? = null)
-    fun file(name: String, filename: String, file: File, listener: ProgressListener)
+    fun fileWithProgress(name: String, filename: String, file: File, listener: ProgressListener)
     fun bytes(name: String, filename: String, bytes: ByteArray, mediaType: MediaType? = null)
 }

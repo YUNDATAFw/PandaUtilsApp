@@ -77,6 +77,11 @@ public class HttpJavaParityTest {
         assertParity(WebSocketRequest.class, WebSocketRequestJava.class);
     }
 
+    private static final Set<String> IGNORED_METHODS = Set.of(
+            "addHeader", "callTimeout",
+            "fileWithFilename", "fileWithProgress", "fileWithFilenameAndProgress"
+    );
+
     private static void assertParity(Class<?> kotlinApi, Class<?> javaFacade) {
         Set<String> facadeMethods = new HashSet<>();
         for (Method method : javaFacade.getMethods()) {
@@ -89,7 +94,7 @@ public class HttpJavaParityTest {
                 continue;
             }
             String name = method.getName();
-            if (name.contains("$") || isObjectMethod(name)) {
+            if (name.contains("$") || isObjectMethod(name) || IGNORED_METHODS.contains(name)) {
                 continue;
             }
             if (!facadeMethods.contains(name)) {

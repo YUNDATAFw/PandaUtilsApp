@@ -10,6 +10,7 @@ import java.io.IOException
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -27,7 +28,7 @@ abstract class BaseRequestBuilder<T : RequestBuilder<T>>(
     protected val url: String
 ) : RequestBuilder<T> {
 
-    protected val headers = mutableMapOf<String, String>()
+    protected val headers = mutableMapOf<String, MutableList<String>>()
     protected val queries = mutableMapOf<String, String>()
     protected var tag: Any? = null
     protected var closeConnection = false
@@ -53,6 +54,9 @@ abstract class BaseRequestBuilder<T : RequestBuilder<T>>(
     /** H2-1：请求开始时间（用于计算耗时）。 */
     protected var startNanos: Long = 0L
 
+    /** H2-3：请求级超时（秒），0 表示沿用客户端级配置。 */
+    protected var requestCallTimeoutSeconds: Long = 0L
+
     @Volatile
     protected var activeEngine: CallbackEngine? = null
 
@@ -75,12 +79,20 @@ abstract class BaseRequestBuilder<T : RequestBuilder<T>>(
 
     // 通用方法实现
     override fun header(name: String, value: String): T {
-        headers[name] = value
+        headers[name] = mutableListOf(value)
+        return self()
+    }
+
+    /** H2-3：追加一个同名请求头（保留旧值），服务端会收到多个同名头。 */
+    override fun addHeader(name: String, value: String): T {
+        headers.getOrPut(name) { mutableListOf() }.add(value)
         return self()
     }
 
     override fun headers(headers: Map<String, String>): T {
-        this.headers.putAll(headers)
+        headers.forEach { (name, value) ->
+            this.headers[name] = mutableListOf(value)
+        }
         return self()
     }
 
@@ -155,6 +167,24 @@ abstract class BaseRequestBuilder<T : RequestBuilder<T>>(
         return self()
     }
 
+    /** H2-3：请求级整次调用超时（秒），覆盖客户端级设置。 */
+    override fun callTimeout(seconds: Long): T {
+        this.requestCallTimeoutSeconds = seconds
+        return self()
+    }
+
+    /**
+     * H2-3：按请求配置派生一个 OkHttpClient。
+     *
+     * `newBuilder()` 会共享连接池与 Dispatcher，所以派生成本很低。
+     */
+    protected fun clientForRequest(): okhttp3.OkHttpClient {
+        if (requestCallTimeoutSeconds <= 0L) return client
+        return client.newBuilder()
+            .callTimeout(requestCallTimeoutSeconds, TimeUnit.SECONDS)
+            .build()
+    }
+
     override fun onCancel(block: (CallbackContext) -> Unit): T {
         this.onCancelBlock = block
         return self()
@@ -206,7 +236,9 @@ abstract class BaseRequestBuilder<T : RequestBuilder<T>>(
      * 注意：`Connection: close` 必须显式写入请求头，仅存字段对 OkHttp 无效（H1-6）。
      */
     protected fun Request.Builder.applyCommonConfig(): Request.Builder {
-        headers.forEach { (k, v) -> header(k, v) }
+        headers.forEach { (name, values) ->
+            values.forEach { value -> addHeader(name, value) }
+        }
         if (closeConnection) {
             header("Connection", "close")
         }
@@ -216,7 +248,9 @@ abstract class BaseRequestBuilder<T : RequestBuilder<T>>(
 
     /** 把当前构建器的全部配置复制到另一个构建器（`asSse()` 等派生场景使用）。 */
     protected fun copyConfigTo(target: BaseRequestBuilder<*>) {
-        target.headers.putAll(this.headers)
+        headers.forEach { (name, values) ->
+            target.headers[name] = values.toMutableList()
+        }
         target.queries.putAll(this.queries)
         target.tag = this.tag
         target.closeConnection = this.closeConnection
@@ -273,7 +307,8 @@ abstract class BaseRequestBuilder<T : RequestBuilder<T>>(
             return
         }
 
-        val call = client.newCall(request)
+        val effectiveClient = clientForRequest()
+        val call = effectiveClient.newCall(request)
         currentCall.set(call)
         engine.cancelHook = {
             currentCall.get()?.cancel()
@@ -414,6 +449,12 @@ interface RequestBuilder<T : RequestBuilder<T>> {
     fun queries(params: Map<String, String>): T
     fun tag(tag: Any): T
     fun closeConnection(close: Boolean = true): T
+
+    /** H2-3：追加一个同名请求头（保留旧值），服务端会收到多个同名头。 */
+    fun addHeader(name: String, value: String): T
+
+    /** H2-3：请求级整次调用超时（秒），覆盖客户端级设置。 */
+    fun callTimeout(seconds: Long): T
 
     /** 旧签名：`onSuccess(code, body)`。 */
     fun onSuccess(block: (Int, String) -> Unit): T

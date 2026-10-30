@@ -66,6 +66,21 @@ class HttpClientJava private constructor(private val client: HttpClient) {
         return DeleteRequestJava(client.delete(url))
     }
 
+    // PATCH 请求
+    fun patch(url: String): PatchRequestJava {
+        return PatchRequestJava(client.patch(url))
+    }
+
+    // HEAD 请求
+    fun head(url: String): HeadRequestJava {
+        return HeadRequestJava(client.head(url))
+    }
+
+    // OPTIONS 请求
+    fun options(url: String): OptionsRequestJava {
+        return OptionsRequestJava(client.options(url))
+    }
+
     // 下载请求
     fun download(url: String): DownloadRequestJava {
         return DownloadRequestJava(client.download(url))
@@ -550,17 +565,17 @@ class PostRequestJava(private val request: PostRequest) {
     }
 
     fun file(name: String, file: File, listener: ProgressListener): PostRequestJava {
-        request.file(name, file, listener)
+        request.fileWithProgress(name, file, listener)
         return this
     }
 
     fun file(name: String, filename: String, file: File, mediaType: MediaType?): PostRequestJava {
-        request.file(name, filename, file, mediaType)
+        request.fileWithFilename(name, filename, file, mediaType)
         return this
     }
 
     fun file(name: String, filename: String, file: File, listener: ProgressListener): PostRequestJava {
-        request.file(name, filename, file, listener)
+        request.fileWithFilenameAndProgress(name, filename, file, listener)
         return this
     }
 
@@ -1284,6 +1299,412 @@ class SseRequestJava(private val request: SseRequest) {
 
     fun callback(callback: HttpCallback): SseRequestJava {
         request.callback(callback)
+        return this
+    }
+
+    fun cancel() {
+        request.cancel()
+    }
+
+    fun execute() {
+        request.execute()
+    }
+}
+
+/**
+ * PATCH 请求 Java 封装（H2-3）
+ */
+class PatchRequestJava(private val request: PatchRequest) {
+
+    fun header(name: String, value: String): PatchRequestJava {
+        request.header(name, value)
+        return this
+    }
+
+    fun headers(headers: Map<String, String>): PatchRequestJava {
+        request.headers(headers)
+        return this
+    }
+
+    fun query(name: String, value: String): PatchRequestJava {
+        request.query(name, value)
+        return this
+    }
+
+    fun queries(params: Map<String, String>): PatchRequestJava {
+        request.queries(params)
+        return this
+    }
+
+    fun tag(tag: Any): PatchRequestJava {
+        request.tag(tag)
+        return this
+    }
+
+    fun closeConnection(close: Boolean): PatchRequestJava {
+        request.closeConnection(close)
+        return this
+    }
+
+    /** J1：零参重载。 */
+    fun closeConnection(): PatchRequestJava = closeConnection(true)
+
+    fun json(json: String): PatchRequestJava {
+        request.json(json)
+        return this
+    }
+
+    fun json(body: Any): PatchRequestJava {
+        request.json(body)
+        return this
+    }
+
+    fun field(name: String, value: String): PatchRequestJava {
+        request.field(name, value)
+        return this
+    }
+
+    fun fields(fields: Map<String, String>): PatchRequestJava {
+        request.fields(fields)
+        return this
+    }
+
+    fun file(name: String, file: File): PatchRequestJava {
+        request.file(name, file)
+        return this
+    }
+
+    fun file(name: String, filename: String, file: File): PatchRequestJava {
+        request.fileWithFilename(name, filename, file)
+        return this
+    }
+
+    fun file(name: String, file: File, progress: ProgressListener): PatchRequestJava {
+        request.fileWithProgress(name, file, progress)
+        return this
+    }
+
+    fun file(name: String, filename: String, file: File, progress: ProgressListener): PatchRequestJava {
+        request.fileWithFilenameAndProgress(name, filename, file, progress)
+        return this
+    }
+
+    fun onStart(listener: StartListener): PatchRequestJava {
+        request.onStart { listener.onStart() }
+        return this
+    }
+
+    fun onSuccess(listener: SuccessListener): PatchRequestJava {
+        request.onSuccess { code, body -> listener.onSuccess(code, body) }
+        return this
+    }
+
+    fun onFailure(listener: FailureListener): PatchRequestJava {
+        request.onFailure { code, error -> listener.onFailure(code, error) }
+        return this
+    }
+
+    /** H2-1：失败回调（带服务端错误体与上下文）。 */
+    fun onFailure(listener: FailureWithBodyListener): PatchRequestJava {
+        request.onFailure { code, error, body, context -> listener.onFailure(code, error, body, context) }
+        return this
+    }
+
+    /** H2-1：完整响应回调（成功 / 失败都会触发一次）。 */
+    fun onResponse(listener: ResponseListener): PatchRequestJava {
+        request.onResponse { response -> listener.onResponse(response) }
+        return this
+    }
+
+    /** D9：严格模式，只有 200 视为成功。 */
+    fun strictSuccess(): PatchRequestJava {
+        request.strictSuccess()
+        return this
+    }
+
+    /** D9：自定义成功码集合。 */
+    fun successCodes(vararg codes: Int): PatchRequestJava {
+        request.successCodes(*codes)
+        return this
+    }
+
+    /** D9：完全自定义成功判定。 */
+    fun successWhen(predicate: SuccessPredicate): PatchRequestJava {
+        request.successWhen { code -> predicate.test(code) }
+        return this
+    }
+
+    fun onCancel(listener: CancelListener): PatchRequestJava {
+        request.onCancel { context -> listener.onCancel(context) }
+        return this
+    }
+
+    fun cancelAsFailure(): PatchRequestJava {
+        request.cancelAsFailure()
+        return this
+    }
+
+    fun callbackExecutor(executor: Executor): PatchRequestJava {
+        request.callbackExecutor(executor)
+        return this
+    }
+
+    fun onComplete(listener: CompleteListener): PatchRequestJava {
+        request.onComplete { listener.onComplete() }
+        return this
+    }
+
+    fun callback(callback: HttpCallback): PatchRequestJava {
+        request.callback(callback)
+        return this
+    }
+
+    fun callTimeout(seconds: Long): PatchRequestJava {
+        request.callTimeout(seconds)
+        return this
+    }
+
+    fun cancel() {
+        request.cancel()
+    }
+
+    fun execute() {
+        request.execute()
+    }
+}
+
+/**
+ * HEAD 请求 Java 封装（H2-3）
+ */
+class HeadRequestJava(private val request: HeadRequest) {
+
+    fun header(name: String, value: String): HeadRequestJava {
+        request.header(name, value)
+        return this
+    }
+
+    fun headers(headers: Map<String, String>): HeadRequestJava {
+        request.headers(headers)
+        return this
+    }
+
+    fun query(name: String, value: String): HeadRequestJava {
+        request.query(name, value)
+        return this
+    }
+
+    fun queries(params: Map<String, String>): HeadRequestJava {
+        request.queries(params)
+        return this
+    }
+
+    fun tag(tag: Any): HeadRequestJava {
+        request.tag(tag)
+        return this
+    }
+
+    fun closeConnection(close: Boolean): HeadRequestJava {
+        request.closeConnection(close)
+        return this
+    }
+
+    /** J1：零参重载。 */
+    fun closeConnection(): HeadRequestJava = closeConnection(true)
+
+    fun onStart(listener: StartListener): HeadRequestJava {
+        request.onStart { listener.onStart() }
+        return this
+    }
+
+    fun onSuccess(listener: SuccessListener): HeadRequestJava {
+        request.onSuccess { code, body -> listener.onSuccess(code, body) }
+        return this
+    }
+
+    fun onFailure(listener: FailureListener): HeadRequestJava {
+        request.onFailure { code, error -> listener.onFailure(code, error) }
+        return this
+    }
+
+    /** H2-1：失败回调（带服务端错误体与上下文）。 */
+    fun onFailure(listener: FailureWithBodyListener): HeadRequestJava {
+        request.onFailure { code, error, body, context -> listener.onFailure(code, error, body, context) }
+        return this
+    }
+
+    /** H2-1：完整响应回调（成功 / 失败都会触发一次）。 */
+    fun onResponse(listener: ResponseListener): HeadRequestJava {
+        request.onResponse { response -> listener.onResponse(response) }
+        return this
+    }
+
+    /** D9：严格模式，只有 200 视为成功。 */
+    fun strictSuccess(): HeadRequestJava {
+        request.strictSuccess()
+        return this
+    }
+
+    /** D9：自定义成功码集合。 */
+    fun successCodes(vararg codes: Int): HeadRequestJava {
+        request.successCodes(*codes)
+        return this
+    }
+
+    /** D9：完全自定义成功判定。 */
+    fun successWhen(predicate: SuccessPredicate): HeadRequestJava {
+        request.successWhen { code -> predicate.test(code) }
+        return this
+    }
+
+    fun onCancel(listener: CancelListener): HeadRequestJava {
+        request.onCancel { context -> listener.onCancel(context) }
+        return this
+    }
+
+    fun cancelAsFailure(): HeadRequestJava {
+        request.cancelAsFailure()
+        return this
+    }
+
+    fun callbackExecutor(executor: Executor): HeadRequestJava {
+        request.callbackExecutor(executor)
+        return this
+    }
+
+    fun onComplete(listener: CompleteListener): HeadRequestJava {
+        request.onComplete { listener.onComplete() }
+        return this
+    }
+
+    fun callback(callback: HttpCallback): HeadRequestJava {
+        request.callback(callback)
+        return this
+    }
+
+    fun callTimeout(seconds: Long): HeadRequestJava {
+        request.callTimeout(seconds)
+        return this
+    }
+
+    fun cancel() {
+        request.cancel()
+    }
+
+    fun execute() {
+        request.execute()
+    }
+}
+
+/**
+ * OPTIONS 请求 Java 封装（H2-3）
+ */
+class OptionsRequestJava(private val request: OptionsRequest) {
+
+    fun header(name: String, value: String): OptionsRequestJava {
+        request.header(name, value)
+        return this
+    }
+
+    fun headers(headers: Map<String, String>): OptionsRequestJava {
+        request.headers(headers)
+        return this
+    }
+
+    fun query(name: String, value: String): OptionsRequestJava {
+        request.query(name, value)
+        return this
+    }
+
+    fun queries(params: Map<String, String>): OptionsRequestJava {
+        request.queries(params)
+        return this
+    }
+
+    fun tag(tag: Any): OptionsRequestJava {
+        request.tag(tag)
+        return this
+    }
+
+    fun closeConnection(close: Boolean): OptionsRequestJava {
+        request.closeConnection(close)
+        return this
+    }
+
+    /** J1：零参重载。 */
+    fun closeConnection(): OptionsRequestJava = closeConnection(true)
+
+    fun onStart(listener: StartListener): OptionsRequestJava {
+        request.onStart { listener.onStart() }
+        return this
+    }
+
+    fun onSuccess(listener: SuccessListener): OptionsRequestJava {
+        request.onSuccess { code, body -> listener.onSuccess(code, body) }
+        return this
+    }
+
+    fun onFailure(listener: FailureListener): OptionsRequestJava {
+        request.onFailure { code, error -> listener.onFailure(code, error) }
+        return this
+    }
+
+    /** H2-1：失败回调（带服务端错误体与上下文）。 */
+    fun onFailure(listener: FailureWithBodyListener): OptionsRequestJava {
+        request.onFailure { code, error, body, context -> listener.onFailure(code, error, body, context) }
+        return this
+    }
+
+    /** H2-1：完整响应回调（成功 / 失败都会触发一次）。 */
+    fun onResponse(listener: ResponseListener): OptionsRequestJava {
+        request.onResponse { response -> listener.onResponse(response) }
+        return this
+    }
+
+    /** D9：严格模式，只有 200 视为成功。 */
+    fun strictSuccess(): OptionsRequestJava {
+        request.strictSuccess()
+        return this
+    }
+
+    /** D9：自定义成功码集合。 */
+    fun successCodes(vararg codes: Int): OptionsRequestJava {
+        request.successCodes(*codes)
+        return this
+    }
+
+    /** D9：完全自定义成功判定。 */
+    fun successWhen(predicate: SuccessPredicate): OptionsRequestJava {
+        request.successWhen { code -> predicate.test(code) }
+        return this
+    }
+
+    fun onCancel(listener: CancelListener): OptionsRequestJava {
+        request.onCancel { context -> listener.onCancel(context) }
+        return this
+    }
+
+    fun cancelAsFailure(): OptionsRequestJava {
+        request.cancelAsFailure()
+        return this
+    }
+
+    fun callbackExecutor(executor: Executor): OptionsRequestJava {
+        request.callbackExecutor(executor)
+        return this
+    }
+
+    fun onComplete(listener: CompleteListener): OptionsRequestJava {
+        request.onComplete { listener.onComplete() }
+        return this
+    }
+
+    fun callback(callback: HttpCallback): OptionsRequestJava {
+        request.callback(callback)
+        return this
+    }
+
+    fun callTimeout(seconds: Long): OptionsRequestJava {
+        request.callTimeout(seconds)
         return this
     }
 
