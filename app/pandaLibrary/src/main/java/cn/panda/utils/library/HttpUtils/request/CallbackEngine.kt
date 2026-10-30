@@ -4,6 +4,7 @@ import cn.panda.utils.library.HttpUtils.interceptor.LogCat
 import cn.panda.utils.library.HttpUtils.interceptor.LogSinks
 import cn.panda.utils.library.HttpUtils.response.CallbackContext
 import cn.panda.utils.library.HttpUtils.response.HttpCallback
+import cn.panda.utils.library.HttpUtils.response.HttpResponse
 import java.util.ArrayDeque
 import java.util.concurrent.Executor
 
@@ -27,7 +28,11 @@ class CallbackEngine internal constructor(
     private val onCompleteBlock: (() -> Unit)?,
     private val legacyCallback: HttpCallback?,
     private val cancelAsFailure: Boolean,
-    private val callbackExecutor: Executor?
+    private val callbackExecutor: Executor?,
+    /** H2-1：完整响应回调（成功 / 失败都会触发一次）。 */
+    private val onResponseBlock: ((HttpResponse) -> Unit)? = null,
+    /** H2-1：带错误体 + 上下文的失败回调。 */
+    private val onFailureWithBodyBlock: ((Int, String, String?, CallbackContext) -> Unit)? = null
 ) : CallbackContext {
 
     private val lock = Any()
@@ -76,6 +81,11 @@ class CallbackEngine internal constructor(
         enqueue { dispatchFailure(code, error, body) }
     }
 
+    /** H2-1：派发完整响应快照。 */
+    fun response(response: HttpResponse) {
+        enqueue { dispatchResponse(response) }
+    }
+
     override fun complete() {
         enqueue { dispatchComplete() }
     }
@@ -104,18 +114,29 @@ class CallbackEngine internal constructor(
         legacyCallback?.onSuccess(code, body)
     }
 
+    /** H2-1：完整响应回调。成功与失败都会触发，且只触发一次。 */
+    private fun dispatchResponse(response: HttpResponse) {
+        if (completed) return
+        if (cancelEventEmitted) {
+            warn("请求已取消，丢弃迟到的响应回调(code=${response.code})")
+            return
+        }
+        onResponseBlock?.invoke(response)
+    }
+
     private fun dispatchFailure(code: Int, error: String, body: String?) {
         if (completed) return
         if (cancelEventEmitted) {
             warn("请求已取消，丢弃迟到的失败回调(code=$code)")
             return
         }
-        invokeFailure(code, error)
+        invokeFailure(code, error, body)
     }
 
-    private fun invokeFailure(code: Int, error: String) {
+    private fun invokeFailure(code: Int, error: String, body: String? = null) {
         onFailureBlock?.invoke(code, error)
         onFailureWithContext?.invoke(code, error, this)
+        onFailureWithBodyBlock?.invoke(code, error, body, this)
         legacyCallback?.onFailure(code, error)
     }
 

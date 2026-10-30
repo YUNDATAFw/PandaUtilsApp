@@ -117,6 +117,7 @@ class DownloadRequestImpl(
         val engine = newEngine()
         activeEngine = engine
         engine.start()
+        startNanos = System.nanoTime()
 
         val target = targetFile
         if (target == null) {
@@ -165,7 +166,10 @@ class DownloadRequestImpl(
                     "Server ignored Range (code=${response.code}); refusing to corrupt ${target.path}"
                 )
             }
-            if (!response.isSuccessful && response.code != 206) {
+            if (!isSuccess(response.code)) {
+                // H2-1：失败也给出完整响应快照（含错误体）
+                val errorBody = readErrorBody(response)
+                engine.response(snapshotOf(response, errorBody = errorBody, isSuccessful = false))
                 throw IllegalStateException("Download failed: ${response.code} ${response.message}")
             }
 
@@ -221,6 +225,8 @@ class DownloadRequestImpl(
             safeProgress {
                 progressListener?.onProgress(downloaded, if (totalSize > 0) totalSize else downloaded, true)
             }
+            // H2-1：下载也给出完整响应快照（body 落盘，这里不再重复读一遍）
+            engine.response(snapshotOf(response, isSuccessful = true))
             engine.success(response.code, "Downloaded: ${target.path}")
         }
     }
@@ -344,7 +350,7 @@ class DownloadRequestImpl(
         val call = client.newCall(newRequest("HEAD"))
         currentCall.set(call)
         call.execute().use { response ->
-            if (!response.isSuccessful) {
+            if (!isSuccess(response.code)) {
                 throw IllegalStateException("Get file size failed: ${response.code} ${response.message}")
             }
             return response.header("Content-Length")?.toLongOrNull() ?: -1L

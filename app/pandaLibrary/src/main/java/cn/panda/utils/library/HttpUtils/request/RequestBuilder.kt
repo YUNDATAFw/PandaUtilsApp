@@ -2,8 +2,10 @@ package cn.panda.utils.library.HttpUtils.request
 
 import cn.panda.utils.library.HttpUtils.response.CallbackContext
 import cn.panda.utils.library.HttpUtils.response.HttpCallback
+import cn.panda.utils.library.HttpUtils.response.HttpResponse
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
@@ -35,11 +37,21 @@ abstract class BaseRequestBuilder<T : RequestBuilder<T>>(
     protected var onCompleteBlock: (() -> Unit)? = null
     protected var onSuccessWithContextBlock: ((Int, String, CallbackContext) -> Unit)? = null
     protected var onFailureWithContextBlock: ((Int, String, CallbackContext) -> Unit)? = null
+    /** H2-1：带错误体 + 上下文的失败回调。 */
+    protected var onFailureWithBodyBlock: ((Int, String, String?, CallbackContext) -> Unit)? = null
+    /** H2-1：完整响应回调。 */
+    protected var onResponseBlock: ((HttpResponse) -> Unit)? = null
     protected var onCancelBlock: ((CallbackContext) -> Unit)? = null
     protected var cancelAsFailureEnabled = false
     protected var callbackExecutor: Executor? = null
     protected var callback: HttpCallback? = null
     protected val currentCall = AtomicReference<okhttp3.Call?>()
+
+    /** D9：成功判定，默认 200..299。 */
+    protected var successPredicate: (Int) -> Boolean = { code -> code in 200..299 }
+
+    /** H2-1：请求开始时间（用于计算耗时）。 */
+    protected var startNanos: Long = 0L
 
     @Volatile
     protected var activeEngine: CallbackEngine? = null
@@ -50,6 +62,9 @@ abstract class BaseRequestBuilder<T : RequestBuilder<T>>(
          * 普通请求已改用 OkHttp Dispatcher（D1），不再使用该线程池。
          */
         private val sharedExecutor: ExecutorService = Executors.newCachedThreadPool()
+
+        /** H2-1：错误体最多读取 1MB，超出截断。 */
+        const val MAX_ERROR_BODY_BYTES = 1024 * 1024
 
         fun shutdownExecutor() {
             sharedExecutor.shutdownNow()
@@ -106,6 +121,37 @@ abstract class BaseRequestBuilder<T : RequestBuilder<T>>(
 
     override fun onFailure(block: (Int, String, CallbackContext) -> Unit): T {
         this.onFailureWithContextBlock = block
+        return self()
+    }
+
+    /** H2-1：带错误体（服务端返回的非 2xx body）与上下文的失败回调。 */
+    override fun onFailure(block: (Int, String, String?, CallbackContext) -> Unit): T {
+        this.onFailureWithBodyBlock = block
+        return self()
+    }
+
+    /** H2-1：完整响应回调（成功 / 失败都会触发一次）。 */
+    override fun onResponse(block: (HttpResponse) -> Unit): T {
+        this.onResponseBlock = block
+        return self()
+    }
+
+    /** D9：严格模式，只有 `200` 视为成功。 */
+    override fun strictSuccess(): T {
+        this.successPredicate = { code -> code == 200 }
+        return self()
+    }
+
+    /** D9：自定义成功码集合。 */
+    override fun successCodes(vararg codes: Int): T {
+        val accepted = codes.toSet()
+        this.successPredicate = { code -> code in accepted }
+        return self()
+    }
+
+    /** D9：完全自定义成功判定。 */
+    override fun successWhen(predicate: (Int) -> Boolean): T {
+        this.successPredicate = predicate
         return self()
     }
 
@@ -179,6 +225,9 @@ abstract class BaseRequestBuilder<T : RequestBuilder<T>>(
         target.onSuccessWithContextBlock = this.onSuccessWithContextBlock
         target.onFailureBlock = this.onFailureBlock
         target.onFailureWithContextBlock = this.onFailureWithContextBlock
+        target.onFailureWithBodyBlock = this.onFailureWithBodyBlock
+        target.onResponseBlock = this.onResponseBlock
+        target.successPredicate = this.successPredicate
         target.onCancelBlock = this.onCancelBlock
         target.cancelAsFailureEnabled = this.cancelAsFailureEnabled
         target.callbackExecutor = this.callbackExecutor
@@ -197,7 +246,9 @@ abstract class BaseRequestBuilder<T : RequestBuilder<T>>(
         onCompleteBlock = onCompleteBlock,
         legacyCallback = callback,
         cancelAsFailure = cancelAsFailureEnabled,
-        callbackExecutor = callbackExecutor
+        callbackExecutor = callbackExecutor,
+        onResponseBlock = onResponseBlock,
+        onFailureWithBodyBlock = onFailureWithBodyBlock
     )
 
     override fun cancel() {
@@ -212,6 +263,7 @@ abstract class BaseRequestBuilder<T : RequestBuilder<T>>(
         val engine = newEngine()
         activeEngine = engine
         engine.start()
+        startNanos = System.nanoTime()
 
         val request = try {
             buildRequest()
@@ -264,16 +316,92 @@ abstract class BaseRequestBuilder<T : RequestBuilder<T>>(
     }
 
     /**
-     * 默认响应处理：2xx 读取全部 body 交给 `onSuccess`；其余走 `onFailure`。
+     * 默认响应处理（H2-1）：
+     * - 命中成功判定（默认 200..299）→ 读取 body，派发 `onResponse` + `onSuccess`；
+     * - 否则 → 读取错误体（最多 1MB），派发 `onResponse` + `onFailure(code, message, errorBody)`。
      *
      * 子类（流式 / 下载 / SSE）可覆写。Response 由 [enqueue] 统一关闭。
      */
     protected open fun handleResponse(engine: CallbackEngine, response: okhttp3.Response) {
-        if (response.isSuccessful) {
-            engine.success(response.code, response.body?.string() ?: "")
+        val code = response.code
+
+        if (isSuccess(code)) {
+            val bytes = response.body?.bytes() ?: ByteArray(0)
+            val snapshot = snapshotOf(response, bytes = bytes, isSuccessful = true)
+            engine.response(snapshot)
+            engine.success(code, snapshot.string ?: "")
         } else {
-            // 非 2xx 默认进 onFailure；errorBody 的透传在 H2-1 落地。
-            engine.failure(response.code, response.message)
+            val errorBody = readErrorBody(response)
+            val snapshot = snapshotOf(response, errorBody = errorBody, isSuccessful = false)
+            engine.response(snapshot)
+            engine.failure(code, failureMessage(response), errorBody)
+        }
+    }
+
+    /** H2-1：把 okhttp 响应快照成 [HttpResponse]（不再持有原生 Response）。 */
+    protected fun snapshotOf(
+        response: okhttp3.Response,
+        bytes: ByteArray? = null,
+        errorBody: String? = null,
+        isSuccessful: Boolean = response.code in 200..299
+    ): HttpResponse {
+        return HttpResponse(
+            code = response.code,
+            message = response.message,
+            headers = response.headers.toMultimap(),
+            contentType = response.header("Content-Type"),
+            bytes = bytes,
+            errorBody = errorBody,
+            elapsedMs = elapsedMillis(),
+            isSuccessful = isSuccessful
+        )
+    }
+
+    /** D9：当前请求的成功判定。 */
+    protected fun isSuccess(code: Int): Boolean = successPredicate(code)
+
+    /** 请求耗时（毫秒）。 */
+    protected fun elapsedMillis(): Long {
+        if (startNanos == 0L) return 0L
+        return (System.nanoTime() - startNanos) / 1_000_000L
+    }
+
+    /** 失败信息：优先 reason phrase，空则退化成 `HTTP <code>`。 */
+    protected fun failureMessage(response: okhttp3.Response): String {
+        val message = response.message
+        return if (message.isNullOrBlank()) "HTTP ${response.code}" else message
+    }
+
+    /**
+     * 读取错误体（最多 [MAX_ERROR_BODY_BYTES]，超出截断并追加标记）。
+     *
+     * 服务端返回的错误信息往往在 body 里（JSON / HTML），丢掉就没法排查问题。
+     */
+    protected fun readErrorBody(response: okhttp3.Response): String? {
+        val body = response.body ?: return null
+        val contentType = response.header("Content-Type")
+        return try {
+            body.byteStream().use { input ->
+                val output = ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                var total = 0
+                while (total < MAX_ERROR_BODY_BYTES) {
+                    val read = input.read(buffer, 0, minOf(buffer.size, MAX_ERROR_BODY_BYTES - total))
+                    if (read == -1) break
+                    output.write(buffer, 0, read)
+                    total += read
+                }
+                val truncated = input.read() != -1
+                val bytes = output.toByteArray()
+                if (bytes.isEmpty()) {
+                    null
+                } else {
+                    val text = HttpResponse.decode(bytes, contentType)
+                    if (truncated) "$text\n...[truncated]" else text
+                }
+            }
+        } catch (t: Throwable) {
+            null
         }
     }
 }
@@ -298,6 +426,21 @@ interface RequestBuilder<T : RequestBuilder<T>> {
 
     /** 新签名（D12）。 */
     fun onFailure(block: (Int, String, CallbackContext) -> Unit): T
+
+    /** H2-1：带错误体（服务端返回的非 2xx body）与上下文的失败回调。 */
+    fun onFailure(block: (Int, String, String?, CallbackContext) -> Unit): T
+
+    /** H2-1：完整响应回调（成功 / 失败都会触发一次）。 */
+    fun onResponse(block: (HttpResponse) -> Unit): T
+
+    /** D9：严格模式，只有 `200` 视为成功。 */
+    fun strictSuccess(): T
+
+    /** D9：自定义成功码集合。 */
+    fun successCodes(vararg codes: Int): T
+
+    /** D9：完全自定义成功判定。 */
+    fun successWhen(predicate: (Int) -> Boolean): T
 
     /**
      * 取消回调（D10）。

@@ -59,6 +59,7 @@ class SseRequestImpl(
         val engine = newEngine()
         activeEngine = engine
         engine.start()
+        startNanos = System.nanoTime()
 
         executor.execute {
             var retries = 0
@@ -119,7 +120,7 @@ class SseRequestImpl(
      * 读取并解析一次连接。收到 `[DONE]` 哨兵会停止派发并返回。
      */
     private fun consume(response: Response, engine: CallbackEngine) {
-        if (!response.isSuccessful) {
+        if (!isSuccess(response.code)) {
             throw IllegalStateException("SSE connection failed: ${response.code}")
         }
         val body = response.body ?: throw IllegalStateException("SSE response has no body")

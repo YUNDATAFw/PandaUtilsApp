@@ -4,6 +4,7 @@ import cn.panda.utils.library.HttpUtils.client.HttpClient
 import cn.panda.utils.library.HttpUtils.request.*
 import cn.panda.utils.library.HttpUtils.response.CallbackContext
 import cn.panda.utils.library.HttpUtils.response.HttpCallback
+import cn.panda.utils.library.HttpUtils.response.HttpResponse
 import cn.panda.utils.library.HttpUtils.response.ProgressListener
 import okhttp3.*
 import okhttp3.ConnectionPool
@@ -321,6 +322,38 @@ class GetRequestJava(private val request: GetRequest) {
         return this
     }
 
+    /** H2-1：失败回调（带服务端错误体与上下文）。 */
+    fun onFailure(listener: FailureWithBodyListener): GetRequestJava {
+        request.onFailure { code, error, body, context ->
+            listener.onFailure(code, error, body, context)
+        }
+        return this
+    }
+
+    /** H2-1：完整响应回调（成功 / 失败都会触发一次）。 */
+    fun onResponse(listener: ResponseListener): GetRequestJava {
+        request.onResponse { response -> listener.onResponse(response) }
+        return this
+    }
+
+    /** D9：严格模式，只有 200 视为成功。 */
+    fun strictSuccess(): GetRequestJava {
+        request.strictSuccess()
+        return this
+    }
+
+    /** D9：自定义成功码集合。 */
+    fun successCodes(vararg codes: Int): GetRequestJava {
+        request.successCodes(*codes)
+        return this
+    }
+
+    /** D9：完全自定义成功判定。 */
+    fun successWhen(predicate: SuccessPredicate): GetRequestJava {
+        request.successWhen { code -> predicate.test(code) }
+        return this
+    }
+
     fun onCancel(listener: CancelListener): GetRequestJava {
         request.onCancel { context -> listener.onCancel(context) }
         return this
@@ -475,6 +508,38 @@ class PostRequestJava(private val request: PostRequest) {
         return this
     }
 
+    /** H2-1：失败回调（带服务端错误体与上下文）。 */
+    fun onFailure(listener: FailureWithBodyListener): PostRequestJava {
+        request.onFailure { code, error, body, context ->
+            listener.onFailure(code, error, body, context)
+        }
+        return this
+    }
+
+    /** H2-1：完整响应回调（成功 / 失败都会触发一次）。 */
+    fun onResponse(listener: ResponseListener): PostRequestJava {
+        request.onResponse { response -> listener.onResponse(response) }
+        return this
+    }
+
+    /** D9：严格模式，只有 200 视为成功。 */
+    fun strictSuccess(): PostRequestJava {
+        request.strictSuccess()
+        return this
+    }
+
+    /** D9：自定义成功码集合。 */
+    fun successCodes(vararg codes: Int): PostRequestJava {
+        request.successCodes(*codes)
+        return this
+    }
+
+    /** D9：完全自定义成功判定。 */
+    fun successWhen(predicate: SuccessPredicate): PostRequestJava {
+        request.successWhen { code -> predicate.test(code) }
+        return this
+    }
+
     fun onCancel(listener: CancelListener): PostRequestJava {
         request.onCancel { context -> listener.onCancel(context) }
         return this
@@ -590,6 +655,38 @@ class PutRequestJava(private val request: PutRequest) {
         return this
     }
 
+    /** H2-1：失败回调（带服务端错误体与上下文）。 */
+    fun onFailure(listener: FailureWithBodyListener): PutRequestJava {
+        request.onFailure { code, error, body, context ->
+            listener.onFailure(code, error, body, context)
+        }
+        return this
+    }
+
+    /** H2-1：完整响应回调（成功 / 失败都会触发一次）。 */
+    fun onResponse(listener: ResponseListener): PutRequestJava {
+        request.onResponse { response -> listener.onResponse(response) }
+        return this
+    }
+
+    /** D9：严格模式，只有 200 视为成功。 */
+    fun strictSuccess(): PutRequestJava {
+        request.strictSuccess()
+        return this
+    }
+
+    /** D9：自定义成功码集合。 */
+    fun successCodes(vararg codes: Int): PutRequestJava {
+        request.successCodes(*codes)
+        return this
+    }
+
+    /** D9：完全自定义成功判定。 */
+    fun successWhen(predicate: SuccessPredicate): PutRequestJava {
+        request.successWhen { code -> predicate.test(code) }
+        return this
+    }
+
     fun onCancel(listener: CancelListener): PutRequestJava {
         request.onCancel { context -> listener.onCancel(context) }
         return this
@@ -692,6 +789,38 @@ class DeleteRequestJava(private val request: DeleteRequest) {
         request.onFailure { code, error ->
             listener.onFailure(code, error)
         }
+        return this
+    }
+
+    /** H2-1：失败回调（带服务端错误体与上下文）。 */
+    fun onFailure(listener: FailureWithBodyListener): DeleteRequestJava {
+        request.onFailure { code, error, body, context ->
+            listener.onFailure(code, error, body, context)
+        }
+        return this
+    }
+
+    /** H2-1：完整响应回调（成功 / 失败都会触发一次）。 */
+    fun onResponse(listener: ResponseListener): DeleteRequestJava {
+        request.onResponse { response -> listener.onResponse(response) }
+        return this
+    }
+
+    /** D9：严格模式，只有 200 视为成功。 */
+    fun strictSuccess(): DeleteRequestJava {
+        request.strictSuccess()
+        return this
+    }
+
+    /** D9：自定义成功码集合。 */
+    fun successCodes(vararg codes: Int): DeleteRequestJava {
+        request.successCodes(*codes)
+        return this
+    }
+
+    /** D9：完全自定义成功判定。 */
+    fun successWhen(predicate: SuccessPredicate): DeleteRequestJava {
+        request.successWhen { code -> predicate.test(code) }
         return this
     }
 
@@ -849,6 +978,38 @@ class DownloadRequestJava(private val request: DownloadRequest) {
         return this
     }
 
+    /** H2-1：失败回调（带服务端错误体与上下文）。 */
+    fun onFailure(listener: FailureWithBodyListener): DownloadRequestJava {
+        request.onFailure { code, error, body, context ->
+            listener.onFailure(code, error, body, context)
+        }
+        return this
+    }
+
+    /** H2-1：完整响应回调（成功 / 失败都会触发一次）。 */
+    fun onResponse(listener: ResponseListener): DownloadRequestJava {
+        request.onResponse { response -> listener.onResponse(response) }
+        return this
+    }
+
+    /** D9：严格模式，只有 200 视为成功。 */
+    fun strictSuccess(): DownloadRequestJava {
+        request.strictSuccess()
+        return this
+    }
+
+    /** D9：自定义成功码集合。 */
+    fun successCodes(vararg codes: Int): DownloadRequestJava {
+        request.successCodes(*codes)
+        return this
+    }
+
+    /** D9：完全自定义成功判定。 */
+    fun successWhen(predicate: SuccessPredicate): DownloadRequestJava {
+        request.successWhen { code -> predicate.test(code) }
+        return this
+    }
+
     fun onCancel(listener: CancelListener): DownloadRequestJava {
         request.onCancel { context -> listener.onCancel(context) }
         return this
@@ -975,6 +1136,38 @@ class SseRequestJava(private val request: SseRequest) {
         return this
     }
 
+    /** H2-1：失败回调（带服务端错误体与上下文）。 */
+    fun onFailure(listener: FailureWithBodyListener): SseRequestJava {
+        request.onFailure { code, error, body, context ->
+            listener.onFailure(code, error, body, context)
+        }
+        return this
+    }
+
+    /** H2-1：完整响应回调（成功 / 失败都会触发一次）。 */
+    fun onResponse(listener: ResponseListener): SseRequestJava {
+        request.onResponse { response -> listener.onResponse(response) }
+        return this
+    }
+
+    /** D9：严格模式，只有 200 视为成功。 */
+    fun strictSuccess(): SseRequestJava {
+        request.strictSuccess()
+        return this
+    }
+
+    /** D9：自定义成功码集合。 */
+    fun successCodes(vararg codes: Int): SseRequestJava {
+        request.successCodes(*codes)
+        return this
+    }
+
+    /** D9：完全自定义成功判定。 */
+    fun successWhen(predicate: SuccessPredicate): SseRequestJava {
+        request.successWhen { code -> predicate.test(code) }
+        return this
+    }
+
     fun onCancel(listener: CancelListener): SseRequestJava {
         request.onCancel { context -> listener.onCancel(context) }
         return this
@@ -1023,6 +1216,21 @@ interface SuccessListener {
 
 interface FailureListener {
     fun onFailure(code: Int, error: String)
+}
+
+/** H2-1：失败回调（带服务端错误体与上下文，J4）。 */
+interface FailureWithBodyListener {
+    fun onFailure(code: Int, error: String, body: String?, context: CallbackContext)
+}
+
+/** H2-1：完整响应回调（J4）。 */
+interface ResponseListener {
+    fun onResponse(response: HttpResponse)
+}
+
+/** D9：成功判定谓词（J4，避免 Java 直接接触 `Function1`）。 */
+interface SuccessPredicate {
+    fun test(code: Int): Boolean
 }
 
 interface CompleteListener {

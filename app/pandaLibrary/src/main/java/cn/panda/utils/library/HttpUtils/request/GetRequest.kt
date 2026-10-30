@@ -71,8 +71,11 @@ class GetRequestImpl(
             return
         }
 
-        if (!response.isSuccessful) {
-            engine.failure(response.code, response.message)
+        if (!isSuccess(response.code)) {
+            // H2-1：失败时同样给出错误体与完整响应快照
+            val errorBody = readErrorBody(response)
+            engine.response(snapshotOf(response, errorBody = errorBody, isSuccessful = false))
+            engine.failure(response.code, failureMessage(response), errorBody)
             return
         }
 

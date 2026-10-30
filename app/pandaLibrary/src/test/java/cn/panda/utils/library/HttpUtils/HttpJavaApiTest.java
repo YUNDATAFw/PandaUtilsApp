@@ -2,14 +2,19 @@ package cn.panda.utils.library.HttpUtils;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import cn.panda.utils.library.HttpUtils.java.CompleteListener;
 import cn.panda.utils.library.HttpUtils.java.FailureListener;
+import cn.panda.utils.library.HttpUtils.java.FailureWithBodyListener;
 import cn.panda.utils.library.HttpUtils.java.HttpClientConfig;
 import cn.panda.utils.library.HttpUtils.java.HttpClientJava;
+import cn.panda.utils.library.HttpUtils.java.ResponseListener;
 import cn.panda.utils.library.HttpUtils.java.SuccessListener;
+import cn.panda.utils.library.HttpUtils.java.SuccessPredicate;
 import cn.panda.utils.library.HttpUtils.response.HttpCallback;
+import cn.panda.utils.library.HttpUtils.response.HttpResponse;
 import cn.panda.utils.library.HttpUtils.response.ProgressListener;
 import okhttp3.MediaType;
 import okhttp3.MultipartBody;
@@ -173,6 +178,54 @@ public class HttpJavaApiTest {
         assertNotNull(HttpCallback.create());
     }
 
+    @Test(timeout = 30_000)
+    public void javaCanUseResponseListenerAndSuccessPredicate() throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(404).setBody("{\"error\":\"missing\"}"));
+
+        final CountDownLatch done = new CountDownLatch(1);
+        final AtomicReference<HttpResponse> response = new AtomicReference<>();
+        final AtomicReference<String> errorBody = new AtomicReference<>();
+        final AtomicInteger failures = new AtomicInteger(0);
+
+        ResponseListener onResponse = resp -> response.set(resp);
+        FailureWithBodyListener onFailure = (code, error, body, context) -> {
+            failures.incrementAndGet();
+            errorBody.set(body);
+        };
+        SuccessPredicate only404 = code -> code == 404;
+
+        http.get(server.url("/missing").toString())
+                .onResponse(onResponse)
+                .onFailure(onFailure)
+                .successWhen(only404)
+                .onComplete(done::countDown)
+                .execute();
+
+        assertTrue(done.await(10, TimeUnit.SECONDS));
+        assertNotNull("onResponse 必须触发", response.get());
+        assertEquals(404, response.get().getCode());
+        assertTrue(response.get().isSuccessful());
+        assertEquals("404 被 successWhen 判为成功，不应进 onFailure", 0, failures.get());
+        assertNull(errorBody.get());
+    }
+
+    @Test(timeout = 30_000)
+    public void javaCanReadErrorBodyOnFailure() throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(500).setBody("{\"error\":\"boom\"}"));
+
+        final CountDownLatch done = new CountDownLatch(1);
+        final AtomicReference<String> errorBody = new AtomicReference<>();
+
+        http.get(server.url("/boom").toString())
+                .onFailure((code, error, body, context) -> errorBody.set(body))
+                .onComplete(done::countDown)
+                .execute();
+
+        assertTrue(done.await(10, TimeUnit.SECONDS));
+        assertNotNull("错误体必须可读", errorBody.get());
+        assertTrue(errorBody.get().contains("boom"));
+    }
+
     // ------------------------------------------------------------ 编译契约
 
     /**
@@ -199,6 +252,11 @@ public class HttpJavaApiTest {
                 .onStart(() -> { })
                 .onSuccess((c, b) -> { })
                 .onFailure((c, e) -> { })
+                .onFailure((c, e, b, ctx) -> { })
+                .onResponse(resp -> { })
+                .strictSuccess()
+                .successCodes(200, 204)
+                .successWhen(code -> true)
                 .onComplete(() -> { })
                 .callback(HttpCallback.create());
 
@@ -233,6 +291,11 @@ public class HttpJavaApiTest {
                 .onStart(() -> { })
                 .onSuccess((c, b) -> { })
                 .onFailure((c, e) -> { })
+                .onFailure((c, e, b, ctx) -> { })
+                .onResponse(resp -> { })
+                .strictSuccess()
+                .successCodes(200, 204)
+                .successWhen(code -> true)
                 .onComplete(() -> { })
                 .callback(HttpCallback.create());
 
@@ -251,6 +314,11 @@ public class HttpJavaApiTest {
                 .onStart(() -> { })
                 .onSuccess((c, b) -> { })
                 .onFailure((c, e) -> { })
+                .onFailure((c, e, b, ctx) -> { })
+                .onResponse(resp -> { })
+                .strictSuccess()
+                .successCodes(200, 204)
+                .successWhen(code -> true)
                 .onComplete(() -> { })
                 .callback(HttpCallback.create());
 
@@ -267,6 +335,11 @@ public class HttpJavaApiTest {
                 .onStart(() -> { })
                 .onSuccess((c, b) -> { })
                 .onFailure((c, e) -> { })
+                .onFailure((c, e, b, ctx) -> { })
+                .onResponse(resp -> { })
+                .strictSuccess()
+                .successCodes(200, 204)
+                .successWhen(code -> true)
                 .onComplete(() -> { })
                 .callback(HttpCallback.create());
 
@@ -290,6 +363,11 @@ public class HttpJavaApiTest {
                 .onStart(() -> { })
                 .onSuccess((c, b) -> { })
                 .onFailure((c, e) -> { })
+                .onFailure((c, e, b, ctx) -> { })
+                .onResponse(resp -> { })
+                .strictSuccess()
+                .successCodes(200, 204)
+                .successWhen(code -> true)
                 .onComplete(() -> { })
                 .callback(HttpCallback.create());
 
@@ -313,6 +391,11 @@ public class HttpJavaApiTest {
                 .onStart(() -> { })
                 .onSuccess((c, b) -> { })
                 .onFailure((c, e) -> { })
+                .onFailure((c, e, b, ctx) -> { })
+                .onResponse(resp -> { })
+                .strictSuccess()
+                .successCodes(200, 204)
+                .successWhen(code -> true)
                 .onComplete(() -> { })
                 .callback(HttpCallback.create());
 
