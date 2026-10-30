@@ -35,7 +35,6 @@ class HttpKnownIssuesTest : HttpTestSupport() {
 
     // ============================================================ P0 · H1-1
 
-    @Ignore("P0 H1-1: LogCat 用 source.request(Long.MAX_VALUE) 读全量 body，SSE 会永久阻塞")
     @Test(timeout = 10_000)
     fun sseMustNotBeBlockedByDetailedLogInterceptor() {
         enqueue(
@@ -62,7 +61,6 @@ class HttpKnownIssuesTest : HttpTestSupport() {
         assertEquals(0, errors.get())
     }
 
-    @Ignore("P0 H1-1: 二进制响应被重建成 String 后损坏 + 超过 1MB 直接截断")
     @Test(timeout = 15_000)
     fun binaryBodyMustSurviveLogInterceptor() {
         val payload = ByteArray(64 * 1024) { (it % 251).toByte() }

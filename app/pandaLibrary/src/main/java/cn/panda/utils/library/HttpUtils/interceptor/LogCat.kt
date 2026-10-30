@@ -2,7 +2,6 @@ package cn.panda.utils.library.HttpUtils.interceptor
 
 import okhttp3.*
 import okio.Buffer
-import okio.GzipSource
 import org.json.JSONException
 import org.json.JSONObject
 import java.nio.charset.StandardCharsets
@@ -13,13 +12,17 @@ import java.util.regex.Matcher
 import java.util.regex.Pattern
 
 /**
- * HttpUtils 专属日志工具类（修复版）
- * 特性：链式配置、System.print 输出、org.json 格式化、日志回调、敏感数据脱敏
- * 修复内容：
- * 1. 响应体读取后重建Response，避免下游无法读取
- * 2. 修复Gzip解压逻辑
- * 3. 安全处理Multipart/文件上传请求体
- * 4. 优化Buffer克隆，避免数据丢失
+ * HttpUtils 专属日志工具类
+ *
+ * 特性：链式配置、`LogSink` 输出（默认 `android.util.Log`）、org.json 格式化、日志回调、敏感数据脱敏
+ *
+ * 安全性约束（H1-1）：
+ * 1. 只对**文本类**响应体取样，二进制 / `text/event-stream` / 未知长度（chunked）直接跳过；
+ * 2. 取样走 [Response.peekBody]，**不消费**原始 body，也不重建 Response；
+ * 3. 取样上限 [maxBodyBytes]（默认 256KB），超出截断并标记；
+ * 4. 不再手动解 gzip（OkHttp 的 BridgeInterceptor 已透明解压，二次解压只会损坏内容）；
+ * 5. `SimpleDateFormat` 改为 `ThreadLocal`，并发调用不会产生错乱时间；
+ * 6. 日志出口可替换（[LogSink]），JVM 单测无需依赖 `android.util.Log`。
  */
 class LogCat private constructor() {
 
@@ -43,6 +46,10 @@ class LogCat private constructor() {
     private var urlBlacklist: List<String> = emptyList()
     private var statusCodeFilter: List<Int> = emptyList()
     private var logCallback: ((level: LogLevel, tag: String, message: String) -> Unit)? = null
+    private var sinkOverride: LogSink? = null
+
+    /** 响应体取样上限，默认 256KB。负数表示不限制（不建议）。 */
+    private var maxBodyBytes: Long = 256L * 1024L
 
     // 敏感字段正则
     private val sensitivePatterns = mapOf(
@@ -53,7 +60,12 @@ class LogCat private constructor() {
         "cardNo" to Pattern.compile("\\d{16,19}")
     )
 
-    private val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.CHINA)
+    private val dateFormat: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
+        SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.CHINA)
+    }
+
+    /** 线程安全的时间戳（`SimpleDateFormat` 不是线程安全的）。 */
+    private fun timestamp(): String = dateFormat.get()!!.format(Date())
 
     // ==================== 链式配置方法 ====================
     fun logLevel(level: LogLevel) = apply { this.logLevel = level }
@@ -68,6 +80,12 @@ class LogCat private constructor() {
         this.logCallback = callback
     }
 
+    /** 覆盖全局 [LogSinks.default]。 */
+    fun sink(sink: LogSink) = apply { this.sinkOverride = sink }
+
+    /** 响应体取样上限（字节），默认 256KB。 */
+    fun maxBodyBytes(bytes: Long) = apply { this.maxBodyBytes = bytes }
+
     // ==================== 日志输出方法 ====================
     fun v(message: String) = log(LogLevel.VERBOSE, message)
     fun d(message: String) = log(LogLevel.DEBUG, message)
@@ -77,23 +95,26 @@ class LogCat private constructor() {
     fun a(message: String) = log(LogLevel.ASSERT, message)
 
     private fun log(level: LogLevel, message: String) {
-        if (level.ordinal < logLevel.ordinal || logLevel == LogLevel.NONE) return
+        if (logLevel == LogLevel.NONE || level.ordinal < logLevel.ordinal) return
 
         val logContent = buildString {
-            append("[${dateFormat.format(Date())}] ")
+            append("[${timestamp()}] ")
             if (isShowThreadInfo) append("[${Thread.currentThread().name}] ")
             append(message)
         }
 
-        when (level) {
-            LogLevel.VERBOSE, LogLevel.DEBUG, LogLevel.INFO ->
-                System.out.println("[$logTag] $logContent")
-            LogLevel.WARN, LogLevel.ERROR, LogLevel.ASSERT ->
-                System.err.println("[$logTag] $logContent")
-            else -> {}
+        // 日志本身永不抛异常：任何 sink / callback 的失败都不能影响请求流程。
+        try {
+            (sinkOverride ?: LogSinks.default).log(level, logTag, logContent)
+        } catch (t: Throwable) {
+            // ignore
         }
 
-        logCallback?.invoke(level, logTag, logContent)
+        try {
+            logCallback?.invoke(level, logTag, logContent)
+        } catch (t: Throwable) {
+            // ignore
+        }
     }
 
     // ==================== 敏感数据脱敏 ====================
@@ -178,14 +199,13 @@ class LogCat private constructor() {
 
             val durationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startTime)
 
-            // 关键修复：读取响应体并重建Response
-            val (bodyString, newResponse) = processResponse(response)
+            // 只做「取样」：不消费原始 body、不重建 Response（二进制/SSE/未知长度直接跳过）
+            val bodyString = describeResponseBody(response)
 
             // 记录响应
             logResponse(response, bodyString, durationMs)
 
-            // 返回新的Response，确保下游能正常读取body
-            newResponse
+            response
         }
     }
 
@@ -207,7 +227,7 @@ class LogCat private constructor() {
                 append("\n+------------------------------------------------------------------+\n")
                 append("|                        REQUEST DETAIL                            |\n")
                 append("+------------------------------------------------------------------+\n")
-                append("Time: ${dateFormat.format(Date())}\n")
+                append("Time: ${timestamp()}\n")
                 append("Method: ${request.method}\n")
                 append("URL: $url\n")
                 append("Protocol: ${request.url.scheme}\n")
@@ -229,10 +249,9 @@ class LogCat private constructor() {
             }
             val connectEndTime = System.nanoTime()
 
-            // 处理响应
-            val (bodyString, newResponse) = processResponse(response)
+            // 处理响应（只取样，不消费 body）
+            val bodyString = describeResponseBody(response)
             val callEndTime = System.nanoTime()
-
             // 计算性能指标
             val totalTimeMs = TimeUnit.NANOSECONDS.toMillis(callEndTime - callStartTime)
             val connectTimeMs = TimeUnit.NANOSECONDS.toMillis(connectEndTime - connectStartTime)
@@ -253,7 +272,7 @@ class LogCat private constructor() {
             }
             i(responseLog)
 
-            newResponse
+            response
         }
     }
 
@@ -319,66 +338,58 @@ class LogCat private constructor() {
     // ==================== 核心修复方法 ====================
 
     /**
-     * 关键修复：安全处理响应体，读取后重建Response
-     * 返回: (body字符串, 新的Response)
+     * 安全取样响应体，**绝不消费**原始 [Response]。
+     *
+     * - 二进制 / 未知 Content-Type / `text/event-stream` / 未知长度（chunked、SSE）→ 直接跳过；
+     * - 文本类 → `peekBody(maxBodyBytes)`，不阻塞流式响应，也不会破坏后续读取；
+     * - 不手动解 gzip：应用拦截器看到的 body 已被 OkHttp 透明解压。
      */
-    private fun processResponse(response: Response): Pair<String, Response> {
-        val responseBody = response.body
-            ?: return "[EMPTY BODY]" to response
+    private fun describeResponseBody(response: Response): String {
+        val responseBody = response.body ?: return "[EMPTY BODY]"
+
+        val contentType = responseBody.contentType()
+        if (!isLoggableContentType(contentType)) {
+            return "[SKIPPED] content-type=${contentType ?: "unknown"} (binary/stream)"
+        }
 
         val contentLength = responseBody.contentLength()
-
-        // 处理空body或未知长度（如chunked传输）
-        if (contentLength == 0L) {
-            return "[EMPTY BODY]" to response
+        if (contentLength < 0L) {
+            // 未知长度意味着可能是 chunked 长连接（SSE 就是这种），peek 会一直阻塞。
+            return "[SKIPPED] unknown content-length (streaming)"
         }
-
-        val source = responseBody.source()
+        if (contentLength == 0L) {
+            return "[EMPTY BODY]"
+        }
 
         return try {
-            // 读取全部数据到buffer
-            source.request(Long.MAX_VALUE)
-            val sourceBuffer = source.buffer
-
-            // 处理Gzip压缩
-            val buffer = if ("gzip".equals(response.headers["Content-Encoding"], ignoreCase = true)) {
-                GzipSource(sourceBuffer.clone()).use { gzipSource ->
-                    val gzippedBuffer = Buffer()
-                    gzippedBuffer.writeAll(gzipSource)
-                    gzippedBuffer
-                }
+            val peeked = response.peekBody(maxBodyBytes)
+            val charset = peeked.contentType()?.charset(StandardCharsets.UTF_8) ?: StandardCharsets.UTF_8
+            val text = peeked.bytes().toString(charset)
+            if (contentLength > maxBodyBytes) {
+                "$text\n[TRUNCATED: $contentLength bytes total, only first $maxBodyBytes bytes shown]"
             } else {
-                sourceBuffer.clone()
+                text
             }
-
-            // 确定字符编码
-            val charset = responseBody.contentType()?.charset(StandardCharsets.UTF_8)
-                ?: StandardCharsets.UTF_8
-
-            // 读取字符串（限制最大读取1MB，避免OOM）
-            val maxSize = 1024 * 1024L
-            val actualSize = minOf(buffer.size, maxSize)
-            val bodyString = if (buffer.size > maxSize) {
-                buffer.readString(actualSize, charset) + "\n[CONTENT TRUNCATED]"
-            } else {
-                buffer.readString(charset)
-            }
-
-            // 重建Response Body
-            val mediaType = responseBody.contentType()
-            val newBody = ResponseBody.create(mediaType, bodyString)
-
-            // 构建新的Response
-            val newResponse = response.newBuilder()
-                .body(newBody)
-                .build()
-
-            bodyString to newResponse
-
         } catch (e: Exception) {
             e("[WARNING] 读取响应体失败: ${e.message}")
-            "[READ FAILED: ${e.message}]" to response
+            "[READ FAILED: ${e.message}]"
         }
+    }
+
+    /** 只对文本类媒体类型取样；`text/event-stream` 永远跳过。 */
+    private fun isLoggableContentType(type: MediaType?): Boolean {
+        if (type == null) return false
+        if (type.type == "text") {
+            return type.subtype != "event-stream"
+        }
+        if (type.type != "application") return false
+        val subtype = type.subtype
+        return subtype == "json" ||
+            subtype == "xml" ||
+            subtype == "javascript" ||
+            subtype == "x-www-form-urlencoded" ||
+            subtype.endsWith("+json") ||
+            subtype.endsWith("+xml")
     }
 
     /**
@@ -406,7 +417,14 @@ class LogCat private constructor() {
             return "[Binary Data: ${formatFileSize(body.contentLength())}]"
         }
 
-        // 对于普通文本/JSON，安全读取
+        // 对于普通文本/JSON，安全读取（受 maxBodyBytes 约束，未知长度直接跳过）
+        val length = body.contentLength()
+        if (length < 0L) {
+            return "[SKIPPED] unknown content-length"
+        }
+        if (length > maxBodyBytes) {
+            return "[SKIPPED] body too large: ${formatFileSize(length)}"
+        }
         return try {
             val buffer = Buffer()
             body.writeTo(buffer)

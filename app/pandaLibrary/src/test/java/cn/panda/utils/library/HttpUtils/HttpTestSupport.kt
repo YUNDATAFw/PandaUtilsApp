@@ -1,6 +1,9 @@
 package cn.panda.utils.library.HttpUtils
 
 import cn.panda.utils.library.HttpUtils.client.HttpClient
+import cn.panda.utils.library.HttpUtils.interceptor.LogCat
+import cn.panda.utils.library.HttpUtils.interceptor.LogSink
+import cn.panda.utils.library.HttpUtils.interceptor.LogSinks
 import cn.panda.utils.library.HttpUtils.request.RequestBuilder
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -10,6 +13,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -34,12 +38,17 @@ abstract class HttpTestSupport {
     protected lateinit var tempDir: File
     protected lateinit var http: HttpClient
 
+    /** 全局 [LogSinks.default] 的内存替身，所有用例共享同一个实例。 */
+    protected lateinit var logs: RecordingLogSink
+
     @Before
     fun startHttpTestEnvironment() {
         server = MockWebServer()
         server.start()
         tempDir = Files.createTempDirectory("httputils-test-").toFile()
         http = HttpClient.create()
+        logs = RecordingLogSink()
+        LogSinks.default = logs
     }
 
     @After
@@ -47,6 +56,7 @@ abstract class HttpTestSupport {
         runCatching { http.shutdown() }
         runCatching { server.shutdown() }
         tempDir.deleteRecursively()
+        LogSinks.reset()
     }
 
     /** `http://127.0.0.1:PORT`（无尾斜杠），用于 `baseUrl() + path` 拼接断言。 */
@@ -169,4 +179,36 @@ data class CallbackEvent(val code: Int, val message: String) {
 
     /** 语义别名：成功时代表 body，失败时代表 error message。 */
     val body: String get() = message
+}
+
+/**
+ * 内存版 `LogSink`，用于 JVM 单测（`android.util.Log` 在单测里是抛异常的 stub）。
+ */
+class RecordingLogSink : LogSink {
+
+    data class Entry(val level: LogCat.LogLevel, val tag: String, val message: String) {
+        /** 去掉时间戳与线程名后的正文。 */
+        val payload: String
+            get() = message.substringAfter("] ").let { rest ->
+                if (rest.startsWith("[")) rest.substringAfter("] ") else rest
+            }
+    }
+
+    private val entries = CopyOnWriteArrayList<Entry>()
+
+    override fun log(level: LogCat.LogLevel, tag: String, message: String) {
+        entries.add(Entry(level, tag, message))
+    }
+
+    fun all(): List<Entry> = entries.toList()
+
+    fun messages(): List<String> = entries.map { it.message }
+
+    fun text(): String = entries.joinToString("\n") { it.message }
+
+    fun size(): Int = entries.size
+
+    fun clear() {
+        entries.clear()
+    }
 }
