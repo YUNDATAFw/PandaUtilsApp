@@ -84,6 +84,11 @@ class HttpClientJava private constructor(private val client: HttpClient) {
         client.shutdown(graceful)
     }
 
+    /** J1：零参重载，等价于 `shutdown(true)`。 */
+    fun shutdown() {
+        client.shutdown()
+    }
+
     /**
      * Java 友好的 Builder 类
      */
@@ -277,10 +282,16 @@ class GetRequestJava(private val request: GetRequest) {
         return this
     }
 
+    /** J1：零参重载。 */
+    fun closeConnection(): GetRequestJava = closeConnection(true)
+
     fun stream(enabled: Boolean): GetRequestJava {
         request.stream(enabled)
         return this
     }
+
+    /** J1：零参重载。 */
+    fun stream(): GetRequestJava = stream(true)
 
     fun onDataChunk(listener: DataChunkListener): GetRequestJava {
         request.onDataChunk { bytes, isLast ->
@@ -384,6 +395,9 @@ class PostRequestJava(private val request: PostRequest) {
         request.closeConnection(close)
         return this
     }
+
+    /** J1：零参重载。 */
+    fun closeConnection(): PostRequestJava = closeConnection(true)
 
     fun field(name: String, value: String): PostRequestJava {
         request.field(name, value)
@@ -532,6 +546,9 @@ class PutRequestJava(private val request: PutRequest) {
         return this
     }
 
+    /** J1：零参重载。 */
+    fun closeConnection(): PutRequestJava = closeConnection(true)
+
     fun json(json: String): PutRequestJava {
         request.json(json)
         return this
@@ -644,6 +661,9 @@ class DeleteRequestJava(private val request: DeleteRequest) {
         return this
     }
 
+    /** J1：零参重载。 */
+    fun closeConnection(): DeleteRequestJava = closeConnection(true)
+
     fun json(json: String): DeleteRequestJava {
         request.json(json)
         return this
@@ -746,6 +766,9 @@ class DownloadRequestJava(private val request: DownloadRequest) {
         return this
     }
 
+    /** J1：零参重载。 */
+    fun closeConnection(): DownloadRequestJava = closeConnection(true)
+
     fun to(file: File): DownloadRequestJava {
         request.to(file)
         return this
@@ -761,8 +784,17 @@ class DownloadRequestJava(private val request: DownloadRequest) {
         return this
     }
 
+    /** J1：零参重载。 */
+    fun resume(): DownloadRequestJava = resume(true)
+
     fun multiThread(threadCount: Int): DownloadRequestJava {
         request.multiThread(threadCount)
+        return this
+    }
+
+    /** J1：零参重载：默认按 CPU 核数分片。 */
+    fun multiThread(): DownloadRequestJava {
+        request.multiThread(Runtime.getRuntime().availableProcessors())
         return this
     }
 
@@ -792,6 +824,9 @@ class DownloadRequestJava(private val request: DownloadRequest) {
         request.overwrite(overwrite)
         return this
     }
+
+    /** J1：零参重载。 */
+    fun overwrite(): DownloadRequestJava = overwrite(true)
 
     fun onStart(listener: StartListener): DownloadRequestJava {
         request.onStart {
@@ -885,6 +920,9 @@ class SseRequestJava(private val request: SseRequest) {
         return this
     }
 
+    /** J1：零参重载。 */
+    fun closeConnection(): SseRequestJava = closeConnection(true)
+
     fun onEvent(listener: SseEventListener): SseRequestJava {
         request.onEvent { data ->
             listener.onEvent(data)
@@ -901,6 +939,18 @@ class SseRequestJava(private val request: SseRequest) {
 
     fun reconnect(maxRetries: Int, retryInterval: Long): SseRequestJava {
         request.reconnect(maxRetries, retryInterval)
+        return this
+    }
+
+    /** J1：默认 3 次重试、3 秒间隔。 */
+    fun reconnect(): SseRequestJava {
+        request.reconnect(3, 3000L)
+        return this
+    }
+
+    /** J1：只改重试次数，间隔保持默认。 */
+    fun reconnect(maxRetries: Int): SseRequestJava {
+        request.reconnect(maxRetries, 3000L)
         return this
     }
 
@@ -1061,6 +1111,12 @@ class WebSocketRequestJava(private val request: WebSocketRequest) {
         return this
     }
 
+    /** J1：默认 3 次重试、3 秒间隔。 */
+    fun reconnect(): WebSocketRequestJava {
+        request.reconnect(3, 3000L)
+        return this
+    }
+
     fun connect(): WebSocketRequestJava {
         request.connect()
         return this
@@ -1077,6 +1133,9 @@ class WebSocketRequestJava(private val request: WebSocketRequest) {
     fun close(code: Int, reason: String): Boolean {
         return request.close(code, reason)
     }
+
+    /** J1：等价于 `close(1000, "")`。 */
+    fun close(): Boolean = request.close(1000, "")
 
     fun cancel() {
         request.cancel()

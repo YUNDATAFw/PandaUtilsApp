@@ -6,6 +6,8 @@ interface ProgressListener {
     fun onRemainingTime(remainingSeconds: Long) {}
 
     companion object {
+        /** Java 友好工厂（J2）。 */
+        @JvmStatic
         fun create(
             block: (current: Long, total: Long, done: Boolean) -> Unit
         ): ProgressListener = object : ProgressListener {

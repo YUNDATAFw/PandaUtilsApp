@@ -5,6 +5,9 @@ interface HttpCallback {
     fun onFailure(code: Int, error: String)
 
     companion object {
+        /** Java 友好工厂（J2）：`HttpCallback.create(...)` 可直接静态调用。 */
+        @JvmStatic
+        @JvmOverloads
         fun create(
             onSuccess: (Int, String) -> Unit = { _, _ -> },
             onFailure: (Int, String) -> Unit = { _, _ -> }

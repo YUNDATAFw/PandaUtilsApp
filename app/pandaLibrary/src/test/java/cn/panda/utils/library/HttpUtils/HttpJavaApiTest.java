@@ -43,10 +43,11 @@ import java.util.concurrent.atomic.AtomicReference;
  *   <li>{@link #requestApiSurfaceCompiles()}：把全部公开 API 走一遍（只构建、不执行），保证没有 Java 不可达的方法。</li>
  * </ul>
  *
- * <p>已知的 Java 不友好点（H1-7 修复后应改为更简洁的写法）：
+ * <p>H1-7 之后 Java 侧的写法已经收敛：
  * <ul>
- *   <li>{@code HttpCallback.create(...)} 缺少 {@code @JvmStatic}，Java 目前只能用匿名类实现；</li>
- *   <li>Kotlin 默认参数（{@code stream()} / {@code resume()} / {@code close()}）Java 不可见，必须传全参。</li>
+ *   <li>{@code HttpCallback.create(...)} / {@code ProgressListener.create(...)} 均为 {@code @JvmStatic}，
+ *       可以直接静态调用，不需要 {@code Companion}；</li>
+ *   <li>Kotlin 默认参数全部补了零参 / 少参重载（J1），Java 不需要传全参。</li>
  * </ul>
  */
 public class HttpJavaApiTest {
@@ -68,7 +69,8 @@ public class HttpJavaApiTest {
 
     @After
     public void tearDown() throws Exception {
-        http.shutdown(true);
+        // J1：zero-arg shutdown() 等价于 shutdown(true)
+        http.shutdown();
         server.shutdown();
     }
 
@@ -138,6 +140,39 @@ public class HttpJavaApiTest {
         assertEquals("via-callback", body.get());
     }
 
+    @Test(timeout = 30_000)
+    public void javaCanUseStaticCallbackFactory() throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(200).setBody("via-factory"));
+
+        final CountDownLatch done = new CountDownLatch(1);
+        final AtomicReference<String> body = new AtomicReference<>();
+        final AtomicInteger errors = new AtomicInteger(0);
+
+        // J2：@JvmStatic + @JvmOverloads → 静态 create(...)，无需 Companion / $default
+        HttpCallback callback = HttpCallback.create(
+                (code, responseBody) -> {
+                    body.set(responseBody);
+                    return kotlin.Unit.INSTANCE;
+                },
+                (code, error) -> {
+                    errors.incrementAndGet();
+                    return kotlin.Unit.INSTANCE;
+                }
+        );
+
+        http.get(server.url("/factory").toString())
+                .callback(callback)
+                .onComplete(done::countDown)
+                .execute();
+
+        assertTrue(done.await(10, TimeUnit.SECONDS));
+        assertEquals(0, errors.get());
+        assertEquals("via-factory", body.get());
+
+        // 零参重载（@JvmOverloads）也能用：空实现回调
+        assertNotNull(HttpCallback.create());
+    }
+
     // ------------------------------------------------------------ 编译契约
 
     /**
@@ -158,14 +193,17 @@ public class HttpJavaApiTest {
                 .query("q", "1")
                 .queries(map)
                 .tag("tag")
-                .closeConnection(true)
-                .stream(false)
+                .closeConnection()
+                .stream()
                 .onDataChunk((bytes, isLast) -> { })
                 .onStart(() -> { })
                 .onSuccess((c, b) -> { })
                 .onFailure((c, e) -> { })
                 .onComplete(() -> { })
-                .callback(new NoopCallback());
+                .callback(HttpCallback.create());
+
+        // J1：带参重载同样保留
+        http.get("https://example.com/get").closeConnection(false).stream(false);
 
         // ---- GET → SSE
         http.get("https://example.com/get").asSse();
@@ -177,7 +215,7 @@ public class HttpJavaApiTest {
                 .query("q", "1")
                 .queries(map)
                 .tag("tag")
-                .closeConnection(true)
+                .closeConnection()
                 .field("k", "v")
                 .fields(map)
                 .json("{}")
@@ -196,7 +234,7 @@ public class HttpJavaApiTest {
                 .onSuccess((c, b) -> { })
                 .onFailure((c, e) -> { })
                 .onComplete(() -> { })
-                .callback(new NoopCallback());
+                .callback(HttpCallback.create());
 
         // ---- PUT
         http.put("https://example.com/put")
@@ -205,7 +243,7 @@ public class HttpJavaApiTest {
                 .query("q", "1")
                 .queries(map)
                 .tag("tag")
-                .closeConnection(true)
+                .closeConnection()
                 .json("{}")
                 .json(Collections.singletonMap("k", "v"))
                 .field("k", "v")
@@ -214,7 +252,7 @@ public class HttpJavaApiTest {
                 .onSuccess((c, b) -> { })
                 .onFailure((c, e) -> { })
                 .onComplete(() -> { })
-                .callback(new NoopCallback());
+                .callback(HttpCallback.create());
 
         // ---- DELETE
         http.delete("https://example.com/delete")
@@ -223,14 +261,14 @@ public class HttpJavaApiTest {
                 .query("q", "1")
                 .queries(map)
                 .tag("tag")
-                .closeConnection(true)
+                .closeConnection()
                 .json("{}")
                 .json(Collections.singletonMap("k", "v"))
                 .onStart(() -> { })
                 .onSuccess((c, b) -> { })
                 .onFailure((c, e) -> { })
                 .onComplete(() -> { })
-                .callback(new NoopCallback());
+                .callback(HttpCallback.create());
 
         // ---- DOWNLOAD
         http.download("https://example.com/file")
@@ -239,21 +277,27 @@ public class HttpJavaApiTest {
                 .query("q", "1")
                 .queries(map)
                 .tag("tag")
-                .closeConnection(true)
+                .closeConnection()
                 .to(tmp)
                 .to(tmp.getAbsolutePath())
-                .resume(true)
+                .resume()
                 .multiThread(2)
                 .progress(progress)
                 .onProgress(progress)
                 .speedLimit(1024L)
                 .verifyMd5("d41d8cd98f00b204e9800998ecf8427e")
-                .overwrite(true)
+                .overwrite()
                 .onStart(() -> { })
                 .onSuccess((c, b) -> { })
                 .onFailure((c, e) -> { })
                 .onComplete(() -> { })
-                .callback(new NoopCallback());
+                .callback(HttpCallback.create());
+
+        // J1：带参重载 + 默认分片数
+        http.download("https://example.com/file")
+                .resume(false)
+                .multiThread()
+                .overwrite(false);
 
         // ---- SSE
         http.sse("https://example.com/sse")
@@ -262,15 +306,19 @@ public class HttpJavaApiTest {
                 .query("q", "1")
                 .queries(map)
                 .tag("tag")
-                .closeConnection(true)
+                .closeConnection()
                 .onEvent(data -> { })
                 .onClosed(() -> { })
-                .reconnect(3, 1000L)
+                .reconnect()
                 .onStart(() -> { })
                 .onSuccess((c, b) -> { })
                 .onFailure((c, e) -> { })
                 .onComplete(() -> { })
-                .callback(new NoopCallback());
+                .callback(HttpCallback.create());
+
+        // J1：只改重试次数 / 全参重载
+        http.sse("https://example.com/sse").reconnect(5);
+        http.sse("https://example.com/sse").reconnect(3, 1000L);
 
         // ---- WebSocket
         http.webSocket("wss://example.com/socket")
@@ -285,26 +333,18 @@ public class HttpJavaApiTest {
                 .onClosing((c, r) -> { })
                 .onClosed((c, r) -> { })
                 .onFailure((t, response) -> { })
-                .reconnect(3, 1000L)
-                .close(1000, "Normal closure");
+                .reconnect()
+                .close();
+
+        // J1：全参重载
+        http.webSocket("wss://example.com/socket").reconnect(3, 1000L).close(1000, "Normal closure");
 
         ByteString empty = ByteString.EMPTY;
         http.webSocket("wss://example.com/socket").send(empty);
         http.webSocket("wss://example.com/socket").isConnected();
 
-        // ---- 配置入口
+        // ---- Java 门面的其它入口
         HttpClientJava.create();
         HttpClientJava.create((HttpClientConfig) builder -> builder.connectTimeout(3));
-    }
-
-    /** 供 Java 侧实现 HttpCallback 用（当前没有 @JvmStatic 工厂）。 */
-    private static final class NoopCallback implements HttpCallback {
-        @Override
-        public void onSuccess(int code, String body) {
-        }
-
-        @Override
-        public void onFailure(int code, String error) {
-        }
     }
 }
