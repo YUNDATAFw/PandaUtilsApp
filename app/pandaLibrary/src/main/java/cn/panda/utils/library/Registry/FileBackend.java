@@ -20,16 +20,29 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class FileBackend {
 
     public static final byte[] MAGIC = {'R', 'G', 'B', 0x00};
-    /** 默认写 V3（4 字节 keyCount + 关系段）；V1/V2 仍可读取，也可通过 setVersion 显式写旧格式。 */
+    /**
+     * 唯一可写的格式版本（4 字节 keyCount + 关系段）。
+     * <p>Phase 3A：不再提供写 V1/V2 的能力。V1/V2 只作为
+     * {@link LegacyFormatMigrator} 的迁移输入，升级后立即重写为最新格式。
+     */
     public static final int VERSION = 3;
+    /**
+     * P3-4: V4 = V3 + 文件末尾的可选 TTL 元数据段。
+     * <p>没有 TTL 时仍写 V3（保持「打开 V3 不会无谓升级」）；首次设置 TTL 后升级为 V4，
+     * 此后即使 TTL 全部清除也继续按 V4 写，避免版本反复切换。
+     */
+    public static final int VERSION_V4 = 4;
     public static final int FLAG_COMPRESSED = 0x01;
     public static final int FLAG_ENCRYPTED = 0x02;
     /** P1-8: 本文件 CRC32 覆盖整个文件（含 header）；旧文件无此标记时按 body-only CRC 校验。 */
     public static final int FLAG_CRC_FULL = 0x04;
+    /** 旧格式头部长度（只读，仅供迁移/测试构造旧文件使用）。 */
     public static final int HEADER_SIZE_V1 = 28; // 旧版：1 字节 keyCount
-    public static final int HEADER_SIZE_V2 = 31; // 新版：4 字节 keyCount（magic4+ver2+flags1+count4+index4+data4+nextId8+crc4）
+    public static final int HEADER_SIZE_V2 = 31; // 4 字节 keyCount（magic4+ver2+flags1+count4+index4+data4+nextId8+crc4）
     /** V3: 在 V2 基础上增加 relationsOffset(4) + relationsLength(4)。 */
     public static final int HEADER_SIZE_V3 = 39;
+    /** V4: 在 V3 的 nextId 之后、CRC 之前增加 metaOffset(4) + metaLength(4)。 */
+    public static final int HEADER_SIZE_V4 = 47;
     public static final int HEADER_SIZE = HEADER_SIZE_V3;
     public static final int CRC_SIZE = 4;
 
@@ -40,7 +53,11 @@ public class FileBackend {
     public static final int OFFSET_RELATIONS = 19;
     public static final int OFFSET_RELATIONS_LENGTH = 23;
     public static final int OFFSET_NEXT_ID = 27;
+    /** V4 扩展段偏移；V4 的 CRC 位于 {@link #OFFSET_CRC_V4}。 */
+    public static final int OFFSET_META = 35;
+    public static final int OFFSET_META_LENGTH = 39;
     public static final int OFFSET_CRC = 35;
+    public static final int OFFSET_CRC_V4 = 43;
 
     /** 索引条目最小长度：id(8) + nameLen(2) + typeId(1) + offset(4) + length(4) */
     private static final int MIN_INDEX_ENTRY_SIZE = 19;
@@ -60,16 +77,27 @@ public class FileBackend {
     private int relationsOffset;
     private int relationsLength;
     private byte[] relationsData = new byte[0];
+    /** P3-4: V4 扩展段（TTL 元数据）在文件中的位置；V3 文件为 0。 */
+    private int metaOffset;
+    private int metaLength;
+    /** P3-4: key → 过期时间（epoch millis）。没有 TTL 时为空。 */
+    private Map<String, Long> ttlMetadata = new HashMap<>();
     private long nextId; // P1-4: 用于 serializeToBytes 访问
 
-    private int fileVersion = 3; // 默认 V3；可显式 setVersion(1/2) 写旧格式
-    /** 本次 load 实际读到的版本；0 表示文件尚不存在/未加载。 */
+    /** 本次 load 实际读到的版本；0 表示文件尚不存在/未加载。旧版本在迁移后会被置为 {@link #VERSION}。 */
     private int loadedVersion = 0;
 
     // P2-7: 来自 RegistrySettings 的可调策略
     private int compressThreshold = Compressor.COMPRESS_THRESHOLD;
     private boolean autoCompact = false;
     private float compactThreshold = 0.3f;
+
+    /** P3-6: compact 完成回调；由 Registry 注册用于指标统计。 */
+    public interface CompactListener {
+        void onCompacted(long durationNanos, boolean background);
+    }
+
+    private volatile CompactListener compactListener;
 
     /** P2-9: 本次 load 是否由 .bak 恢复而来。 */
     private boolean recoveredFromBackup = false;
@@ -130,37 +158,17 @@ public class FileBackend {
         this.dataOffset = HEADER_SIZE_V3;
         this.relationsOffset = HEADER_SIZE_V3;
         this.relationsLength = 0;
+        this.metaOffset = HEADER_SIZE_V3;
+        this.metaLength = 0;
         this.nextId = 1;
-        this.fileVersion = 3;
     }
 
     /**
-     * 设置文件版本。
-     * @param version 3 = 默认（4 字节 keyCount + 关系段）；2 = 4 字节 keyCount（无关系段）；1 = 旧兼容模式（1 字节 keyCount）
-     * @return this for chaining
+     * 迁移完成后的状态确认：此后所有读写都按最新格式处理。
+     * <p>由 {@link LegacyFormatMigrator} 在成功落盘后调用，避免调用方误判为仍是旧文件。
      */
-    public FileBackend setVersion(int version) {
-        if (version != 1 && version != 2 && version != 3) {
-            throw new IllegalArgumentException("Version must be 1, 2 or 3");
-        }
-        this.fileVersion = version;
-        return this;
-    }
-
-    /**
-     * 启用 V2 格式（4 字节 keyCount，支持 >255 个键）
-     * @return this for chaining
-     */
-    public FileBackend enableV2Format() {
-        return setVersion(2);
-    }
-
-    /**
-     * 启用兼容模式（1 字节 keyCount，兼容旧文件）
-     * @return this for chaining
-     */
-    public FileBackend enableCompatibilityMode() {
-        return setVersion(1);
+    void markUpgradedToLatest() {
+        this.loadedVersion = VERSION;
     }
 
     static FileBackend open(String fileName, FileAccess fileAccess) {
@@ -269,6 +277,9 @@ public class FileBackend {
         relationsData = new byte[0];
         relationsOffset = 0;
         relationsLength = 0;
+        metaOffset = 0;
+        metaLength = 0;
+        ttlMetadata = new HashMap<>();
         dataBuffer = new byte[0];
         dataLength = 0;
 
@@ -303,10 +314,13 @@ public class FileBackend {
         } else if (version == 3) {
             legacyFormat = false;
             headerSize = HEADER_SIZE_V3;
+        } else if (version == 4) {
+            legacyFormat = false;
+            headerSize = HEADER_SIZE_V4;
         } else {
             throw new VersionMismatchException(
-                "Unsupported version " + version + " in " + sourceName + " (expected 1, 2 or 3)",
-                sourceName, String.valueOf(VERSION), String.valueOf(version), "load");
+                "Unsupported version " + version + " in " + sourceName + " (expected 1, 2, 3 or 4)",
+                sourceName, String.valueOf(VERSION_V4), String.valueOf(version), "load");
         }
         if (raw.length < headerSize) {
             throw new FileCorruptedException(
@@ -334,6 +348,12 @@ public class FileBackend {
             parsedRelationsLength = hdr.getInt();
         }
         long nextIdVal = hdr.getLong();
+        int parsedMetaOffset = -1;
+        int parsedMetaLength = 0;
+        if (version >= 4) {
+            parsedMetaOffset = hdr.getInt();
+            parsedMetaLength = hdr.getInt();
+        }
         int storedCrc = hdr.getInt();
 
         // 结构校验
@@ -352,21 +372,39 @@ public class FileBackend {
 
         int dataEnd = raw.length;
         if (version >= 3) {
+            int relationsEnd = version >= 4 ? parsedMetaOffset : raw.length;
             if (parsedRelationsLength < 0
                     || parsedRelationsOffset < dataOffset
                     || parsedRelationsOffset > raw.length
                     || parsedRelationsLength > raw.length - parsedRelationsOffset
-                    || parsedRelationsOffset + parsedRelationsLength != raw.length) {
+                    || parsedRelationsOffset + parsedRelationsLength != relationsEnd) {
                 throw new FileCorruptedException(
                     "Corrupt relations section in " + sourceName + ": offset=" + parsedRelationsOffset
-                        + ", length=" + parsedRelationsLength + ", fileSize=" + raw.length,
+                        + ", length=" + parsedRelationsLength + ", end=" + relationsEnd
+                        + ", fileSize=" + raw.length,
                     sourceName, String.valueOf(parsedRelationsOffset), String.valueOf(parsedRelationsLength), "load");
+            }
+            if (version >= 4
+                    && (parsedMetaLength < 0
+                        || parsedMetaOffset < parsedRelationsOffset + parsedRelationsLength
+                        || parsedMetaOffset > raw.length
+                        || parsedMetaLength > raw.length - parsedMetaOffset
+                        || parsedMetaOffset + parsedMetaLength != raw.length)) {
+                throw new FileCorruptedException(
+                    "Corrupt metadata section in " + sourceName + ": offset=" + parsedMetaOffset
+                        + ", length=" + parsedMetaLength + ", fileSize=" + raw.length,
+                    sourceName, String.valueOf(parsedMetaOffset), String.valueOf(parsedMetaLength), "load");
             }
             dataEnd = parsedRelationsOffset;
             relationsData = new byte[parsedRelationsLength];
             System.arraycopy(raw, parsedRelationsOffset, relationsData, 0, parsedRelationsLength);
             // 结构性校验：截断/未知类型等问题在这里就暴露，便于触发 .bak 回退
             RelationCodec.decode(relationsData, sourceName);
+            if (version >= 4 && parsedMetaLength > 0) {
+                byte[] metaData = new byte[parsedMetaLength];
+                System.arraycopy(raw, parsedMetaOffset, metaData, 0, parsedMetaLength);
+                ttlMetadata = TtlManager.decode(metaData, sourceName);
+            }
         }
 
         // 解析 ID 区域：在头部之后是 idSection(nextId 8 + bitmap)
@@ -500,6 +538,8 @@ public class FileBackend {
 
         this.relationsOffset = version >= 3 ? parsedRelationsOffset : dataOffset;
         this.relationsLength = relationsData.length;
+        this.metaOffset = version >= 4 ? parsedMetaOffset : raw.length;
+        this.metaLength = version >= 4 ? parsedMetaLength : 0;
         synchronized (lock) {
             dirty = false;
             dirtyKeyCount.set(0);
@@ -722,6 +762,20 @@ public class FileBackend {
     }
 
     /** 等待所有已序列化的在途快照写完；调用方必须持有 {@link #lock}。 */
+    /**
+     * P3-7: 等待进行中的写入完成，并在 {@code action} 执行期间保持文件稳定。
+     *
+     * <p>持有内部 {@link #lock} 会阻止其他线程的 {@link #save(long)} / {@link #saveAsync(long)}
+     * 开始新的写盘，因此调用方可以在 action 内复制主文件而不会读到写了一半的版本。
+     * 本线程内重入的 save/compact 仍然可用（synchronized 可重入）。
+     */
+    void runWithStableFiles(Runnable action) {
+        synchronized (lock) {
+            awaitPendingWritesLocked();
+            action.run();
+        }
+    }
+
     private void awaitPendingWritesLocked() {
         while (pendingWrites > 0) {
             try {
@@ -747,13 +801,6 @@ public class FileBackend {
             // P0-1: 以索引区实际条目数为准，避免内存字段与索引不一致时把损坏数据写进文件
             keyCount = indexTable.count();
 
-            boolean isV3 = fileVersion == 3;
-            boolean isV2 = fileVersion == 2;
-            if (!isV3 && relationsData.length > 0) {
-                throw new IllegalStateException(
-                    "Relations require V3 format; use setVersion(3) before saving");
-            }
-
             byte[] idSerialized = idManager.serialize();
             ByteBuffer idBuf = ByteBuffer.wrap(idSerialized);
             long nextIdVal = idBuf.getLong();
@@ -761,7 +808,10 @@ public class FileBackend {
             idBuf.get(bitmapPayload);
 
             int bitmapSectionSize = 8 + bitmapPayload.length;
-            int headerSize = isV3 ? HEADER_SIZE_V3 : (isV2 ? HEADER_SIZE_V2 : HEADER_SIZE_V1);
+            // P3-4: 只有已经写过 TTL（或本来就是 V4）才升级；纯 V3 数据保持 V3。
+            boolean writeV4 = loadedVersion >= VERSION_V4 || !ttlMetadata.isEmpty();
+            int writeVersion = writeV4 ? VERSION_V4 : VERSION;
+            int headerSize = writeV4 ? HEADER_SIZE_V4 : HEADER_SIZE_V3;
             int savedIndexOffset = headerSize + bitmapSectionSize;
 
             byte[] indexBytes = indexTable.serialize();
@@ -784,27 +834,26 @@ public class FileBackend {
                 }
             }
 
-            byte[] relBytes = isV3 ? relationsData : new byte[0];
+            byte[] relBytes = relationsData;
             int savedRelationsOffset = savedDataOffset + writeData.length;
-            int totalSize = savedRelationsOffset + relBytes.length;
+            byte[] metaBytes = writeV4 ? TtlManager.encode(ttlMetadata) : new byte[0];
+            int savedMetaOffset = savedRelationsOffset + relBytes.length;
+            int totalSize = savedMetaOffset + metaBytes.length;
             ByteBuffer full = ByteBuffer.allocate(totalSize);
 
             full.put(MAGIC);
-            full.putShort((short) (isV3 ? 3 : (isV2 ? 2 : 1)));
+            full.putShort((short) writeVersion);
             full.put(flags);
-            if (isV3 || isV2) {
-                full.putInt(keyCount);
-            } else {
-                // V1 只有 1 字节 keyCount，>255 时会截断；load 通过扫描索引区还原真实数量
-                full.put((byte) keyCount);
-            }
+            full.putInt(keyCount);
             full.putInt(savedIndexOffset);
             full.putInt(savedDataOffset);
-            if (isV3) {
-                full.putInt(savedRelationsOffset);
-                full.putInt(relBytes.length);
-            }
+            full.putInt(savedRelationsOffset);
+            full.putInt(relBytes.length);
             full.putLong(nextIdVal);
+            if (writeV4) {
+                full.putInt(savedMetaOffset);
+                full.putInt(metaBytes.length);
+            }
 
             // P1-8: CRC32 覆盖整个文件（此时 CRC 字段仍为 0，等价于「CRC 字段置零后计算」）。
             java.util.zip.CRC32 crc = new java.util.zip.CRC32();
@@ -818,10 +867,20 @@ public class FileBackend {
             full.put(indexBytes);
             full.put(writeData);
             full.put(relBytes);
+            if (writeV4) {
+                full.put(metaBytes);
+            }
 
             crc.update(full.array(), 0, totalSize);
             ByteBuffer crcBuf = ByteBuffer.wrap(full.array(), crcPosition, 4);
             crcBuf.putInt((int) crc.getValue());
+
+            // 保存成功后内存中的布局也随之切换，后续增量写入不再回到 V3。
+            this.loadedVersion = writeVersion;
+            this.relationsOffset = savedRelationsOffset;
+            this.relationsLength = relBytes.length;
+            this.metaOffset = savedMetaOffset;
+            this.metaLength = metaBytes.length;
 
             return full.array();
         }
@@ -921,6 +980,7 @@ public class FileBackend {
     }
 
     public void compact() {
+        long startNanos = System.nanoTime();
         synchronized (lock) {
             List<IndexTable.IndexEntry> entries = indexTable.getEntries();
             IndexTable newIndex = new IndexTable();
@@ -944,6 +1004,7 @@ public class FileBackend {
             dataGeneration++;
             markDirtyLocked();
         }
+        notifyCompacted(System.nanoTime() - startNanos, false);
     }
 
     /**
@@ -956,6 +1017,8 @@ public class FileBackend {
             return;
         }
         COMPACT_EXECUTOR.execute(() -> {
+            long startNanos = System.nanoTime();
+            boolean didCompact = false;
             try {
                 CompactSnapshot snapshot;
                 synchronized (lock) {
@@ -991,10 +1054,14 @@ public class FileBackend {
                     dataGeneration++;
                     markDirtyLocked();
                 }
+                didCompact = true;
             } catch (Throwable t) {
                 logError("background compact failed: " + t.getMessage(), t);
             } finally {
                 compactQueued.set(false);
+                if (didCompact) {
+                    notifyCompacted(System.nanoTime() - startNanos, true);
+                }
             }
         });
     }
@@ -1108,6 +1175,48 @@ public class FileBackend {
         }
     }
 
+    /**
+     * P3-4: 替换 TTL 元数据（key → 过期 epoch millis）。
+     * <p>内容变化会标记脏，下一次保存时写入 V4 扩展段。
+     */
+    public void setTtlMetadata(Map<String, Long> metadata) {
+        synchronized (lock) {
+            Map<String, Long> copy = new java.util.TreeMap<>();
+            if (metadata != null) {
+                for (Map.Entry<String, Long> entry : metadata.entrySet()) {
+                    if (entry.getKey() != null && entry.getValue() != null) {
+                        copy.put(entry.getKey(), entry.getValue());
+                    }
+                }
+            }
+            if (!copy.equals(ttlMetadata)) {
+                ttlMetadata = copy;
+                markDirtyLocked();
+            }
+        }
+    }
+
+    /** P3-4: 当前 TTL 元数据的快照（按 key 排序）。 */
+    public Map<String, Long> getTtlMetadata() {
+        synchronized (lock) {
+            return new java.util.TreeMap<>(ttlMetadata);
+        }
+    }
+
+    /** P3-4: V4 扩展段起始偏移；V3 文件等于文件长度。 */
+    public int getMetaOffset() {
+        synchronized (lock) {
+            return metaOffset;
+        }
+    }
+
+    /** P3-4: V4 扩展段长度；V3 文件为 0。 */
+    public int getMetaLength() {
+        synchronized (lock) {
+            return metaLength;
+        }
+    }
+
     public void setCompressThreshold(int compressThreshold) {
         this.compressThreshold = compressThreshold;
     }
@@ -1122,6 +1231,23 @@ public class FileBackend {
 
     public boolean isAutoCompact() {
         return autoCompact;
+    }
+
+    /** P3-6: 注册 compact 完成回调；传 {@code null} 移除。 */
+    public void setCompactListener(CompactListener listener) {
+        this.compactListener = listener;
+    }
+
+    private void notifyCompacted(long durationNanos, boolean background) {
+        CompactListener listener = this.compactListener;
+        if (listener == null) {
+            return;
+        }
+        try {
+            listener.onCompacted(durationNanos, background);
+        } catch (RuntimeException e) {
+            logError("compact listener failed: " + e.getMessage(), e);
+        }
     }
 
     public void setCompactThreshold(float compactThreshold) {

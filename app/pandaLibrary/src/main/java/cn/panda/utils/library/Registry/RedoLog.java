@@ -45,6 +45,8 @@ public class RedoLog {
     public static final int REC_DELETE = 2;
     public static final int REC_RELATIONS = 3;
     private static final int REC_TX = 4;
+    /** P3-4: 完整 TTL 元数据快照（与关系段一样按「最新快照覆盖」回放）。 */
+    public static final int REC_TTL_METADATA = 5;
 
     /** 单条记录 payload 的上限，防止损坏文件导致超大分配。 */
     private static final int MAX_PAYLOAD = 64 * 1024 * 1024;
@@ -57,6 +59,10 @@ public class RedoLog {
         void delete(String key);
 
         void relations(byte[] encoded);
+
+        /** P3-4: 完整 TTL 元数据快照；默认忽略，旧调用方无需改动。 */
+        default void ttlMetadata(byte[] encoded) {
+        }
     }
 
     /** 一条逻辑变更。 */
@@ -88,6 +94,12 @@ public class RedoLog {
 
         public static Record relations(byte[] encoded) {
             return new Record(REC_RELATIONS, null, 0, null,
+                    encoded != null ? encoded.clone() : new byte[0], null);
+        }
+
+        /** P3-4: TTL 元数据整段快照。 */
+        public static Record ttlMetadata(byte[] encoded) {
+            return new Record(REC_TTL_METADATA, null, 0, null,
                     encoded != null ? encoded.clone() : new byte[0], null);
         }
 
@@ -159,6 +171,11 @@ public class RedoLog {
 
     public synchronized void appendRelations(byte[] encoded) throws IOException {
         appendRecord(Record.relations(encoded));
+    }
+
+    /** P3-4: 追加完整 TTL 元数据快照。 */
+    public synchronized void appendTtlMetadata(byte[] encoded) throws IOException {
+        appendRecord(Record.ttlMetadata(encoded));
     }
 
     /**
@@ -249,6 +266,7 @@ public class RedoLog {
 
         Set<String> seenKeys = new HashSet<>();
         boolean seenRelations = false;
+        boolean seenTtlMetadata = false;
         List<Entry> reversed = new ArrayList<>();
         for (int i = flat.size() - 1; i >= 0; i--) {
             Entry entry = flat.get(i);
@@ -257,6 +275,12 @@ public class RedoLog {
                     continue;
                 }
                 seenRelations = true;
+                reversed.add(entry);
+            } else if (entry.record.type == REC_TTL_METADATA) {
+                if (seenTtlMetadata) {
+                    continue;
+                }
+                seenTtlMetadata = true;
                 reversed.add(entry);
             } else if (entry.record.key != null) {
                 if (!seenKeys.add(entry.record.key)) {
@@ -311,6 +335,9 @@ public class RedoLog {
             case REC_RELATIONS:
                 applier.relations(record.relations);
                 break;
+            case REC_TTL_METADATA:
+                applier.ttlMetadata(record.relations);
+                break;
             default:
                 break;
         }
@@ -361,6 +388,12 @@ public class RedoLog {
                 return buf.array();
             }
             case REC_RELATIONS: {
+                ByteBuffer buf = ByteBuffer.allocate(4 + record.relations.length);
+                buf.putInt(record.relations.length);
+                buf.put(record.relations);
+                return buf.array();
+            }
+            case REC_TTL_METADATA: {
                 ByteBuffer buf = ByteBuffer.allocate(4 + record.relations.length);
                 buf.putInt(record.relations.length);
                 buf.put(record.relations);
@@ -481,6 +514,15 @@ public class RedoLog {
                 byte[] data = new byte[len];
                 buf.get(data);
                 return Record.relations(data);
+            }
+            case REC_TTL_METADATA: {
+                int len = buf.getInt();
+                if (len < 0 || len > buf.remaining()) {
+                    throw new IllegalArgumentException("Bad redo ttl metadata length");
+                }
+                byte[] data = new byte[len];
+                buf.get(data);
+                return Record.ttlMetadata(data);
             }
             case REC_TX: {
                 int count = buf.getInt();

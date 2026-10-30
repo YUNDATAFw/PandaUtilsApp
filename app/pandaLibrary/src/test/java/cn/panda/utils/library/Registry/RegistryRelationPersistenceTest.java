@@ -185,21 +185,22 @@ public class RegistryRelationPersistenceTest {
 
     @Test
     public void v1_ref_entries_upgrade_to_v3_relations() throws Exception {
-        // 构造旧版（V1）文件：关系以 REF/ASSOC 数据条目形式存在
-        FileBackend legacy = FileBackend.open(NAME + ".regbin", access).enableCompatibilityMode();
-        legacy.addEntry("a", Serializer.REF, "b".getBytes(StandardCharsets.UTF_8));
-        legacy.addEntry("b", Serializer.STRING, Serializer.serialize("x"));
-        legacy.save();
+        // Phase 3A: V1/V2 只作为迁移输入，用冻结字节夹具构造（生产代码已不能写旧格式）
+        LegacyFixture.write(dir.toPath(), NAME + ".regbin", LegacyFixture.v1(
+                LegacyFixture.relation("a", Serializer.REF, "b"),
+                LegacyFixture.entry("b", "x")));
         assertEquals(1, versionOnDisk());
 
         Registry upgraded = open();
         try {
             assertEquals("旧文件的关系要能读出来", "b", upgraded.getRelations().getRefTarget("a"));
-            upgraded.save();
+            assertNull("旧 REF 条目的 value 不应被当 MsgPack 解码", upgraded.get("a"));
+            assertTrue("关系 source 的 key 要保留", upgraded.list().contains("a"));
+            assertEquals("x", upgraded.get("b"));
         } finally {
             upgraded.close();
         }
-        assertEquals("保存后应升级为 V3", 3, versionOnDisk());
+        assertEquals("打开时即升级为 V3", 3, versionOnDisk());
 
         Registry reopened = open();
         try {

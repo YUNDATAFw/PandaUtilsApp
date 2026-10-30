@@ -220,15 +220,15 @@ public class FileBackendCorruptionTest {
 
     @Test
     public void v1_header_keyCount_300_overflows_byte_and_loads_full() throws Exception {
-        // 显式 V1 兼容模式：save 写 (byte)300 = 44，load 必须按索引区扫描到全部 300 条
-        FileBackend backend = FileBackend.open(NAME, access).enableCompatibilityMode();
+        // 冻结的 V1 夹具：save 写 (byte)300 = 44，load 必须按索引区扫描到全部 300 条
+        java.util.List<LegacyFixture.Entry> entries = new java.util.ArrayList<>();
         for (int i = 0; i < 300; i++) {
-            backend.addEntry("k" + i, 1, new byte[]{1, 2, 3, 4});
+            entries.add(LegacyFixture.entry("k" + i, new byte[]{1, 2, 3, 4}));
         }
-        backend.save();
+        LegacyFixture.write(dir.toPath(), NAME, LegacyFixture.v1(entries));
 
         byte[] raw = Files.readAllBytes(file().toPath());
-        assertEquals(1, raw[5]); // version 仍是 1
+        assertEquals(1, raw[5]); // version 1
         assertEquals(300 & 0xFF, raw[7] & 0xFF);
         FileBackend loaded = FileBackend.open(NAME, access);
         assertEquals(300, loaded.getIndexTable().count());

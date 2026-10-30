@@ -176,6 +176,32 @@ public class RelationManager {
         return mutualIndex.containsKey(key);
     }
 
+    /**
+     * P3-5: 用给定关系列表整体替换当前关系表（导入回滚用）。
+     * <p>调用方传入的通常是 {@link #getAllRelations()} 的快照，因此不存在冲突。
+     */
+    public void replaceAll(List<Relation> relations) {
+        refIndex.clear();
+        onewayIndex.clear();
+        mutualIndex.clear();
+        if (relations == null) {
+            return;
+        }
+        for (Relation relation : relations) {
+            try {
+                if (REL_MUTUAL.equals(relation.getRelType())) {
+                    addMutual(relation.getSource(), relation.getTarget());
+                } else if (REL_ONEWAY.equals(relation.getRelType())) {
+                    addOneway(relation.getSource(), relation.getTarget());
+                } else {
+                    addRef(relation.getSource(), relation.getTarget());
+                }
+            } catch (RelationConflictException e) {
+                // 快照自洽，正常不会发生；忽略单条以保持其余关系可用
+            }
+        }
+    }
+
     public List<Relation> getAllRelations() {
         List<Relation> relations = new ArrayList<>();
         for (Map.Entry<String, String> entry : refIndex.entrySet()) {

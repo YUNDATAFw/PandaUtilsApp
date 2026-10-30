@@ -5,6 +5,7 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.ByteArrayInputStream;
+import java.lang.reflect.Array;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -34,6 +35,10 @@ public class MsgPackCodec {
             out.writeByte((Boolean) value ? 0xC3 : 0xC2);
         } else if (value instanceof Integer) {
             writeInt(out, (int) value);
+        } else if (value instanceof Short) {
+            writeInt(out, ((Short) value).intValue());
+        } else if (value instanceof Byte) {
+            writeInt(out, ((Byte) value).intValue());
         } else if (value instanceof Long) {
             writeLong(out, (long) value);
         } else if (value instanceof Float) {
@@ -52,9 +57,21 @@ public class MsgPackCodec {
             writeArray(out, (List<?>) value);
         } else if (value instanceof Map) {
             writeMap(out, (Map<?, ?>) value);
+        } else if (value.getClass().isArray()) {
+            // P3-1: 支持 TUPLE 原始值（Object[] / 各基本类型数组）；byte[] 已在上方按 BYTES 处理
+            writeArray(out, toList(value));
         } else {
             throw new IOException("Unsupported type: " + value.getClass().getName());
         }
+    }
+
+    private static List<Object> toList(Object array) {
+        int length = Array.getLength(array);
+        List<Object> list = new ArrayList<>(length);
+        for (int i = 0; i < length; i++) {
+            list.add(Array.get(array, i));
+        }
+        return list;
     }
 
     private static void writeInt(DataOutputStream out, int v) throws IOException {

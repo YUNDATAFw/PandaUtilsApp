@@ -18,8 +18,6 @@ import java.io.FileWriter;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.text.SimpleDateFormat;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.Date;
 import java.util.Objects;
 
@@ -110,11 +108,6 @@ public class CrashHandler implements Thread.UncaughtExceptionHandler {
     /** 用户自定义的崩溃处理器（可选） */
     private CrashCallback mCallback;
 
-    /** 
-     * Java 8+ 时间格式化器（API 26+ 使用）
-     * <p>线程安全，性能优于 SimpleDateFormat</p>
-     */
-    private DateTimeFormatter mDateTimeFormatter;
 
     /**
      * 崩溃信息数据类（传递给回调的结构化信息）
@@ -248,10 +241,6 @@ public class CrashHandler implements Thread.UncaughtExceptionHandler {
     public CrashHandler setDateFormat(String format) {
         if (format != null && !format.isEmpty()) {
             this.mDateFormat = format;
-            // 重新初始化 DateTimeFormatter
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                this.mDateTimeFormatter = DateTimeFormatter.ofPattern(format);
-            }
         }
         return this;
     }
@@ -326,10 +315,6 @@ public class CrashHandler implements Thread.UncaughtExceptionHandler {
         // 校验并初始化日志路径（避免空路径/非法路径）
         mLogPath = checkLogPath(logPath);
 
-        // 初始化 DateTimeFormatter（如果尚未初始化）
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && mDateTimeFormatter == null) {
-            mDateTimeFormatter = DateTimeFormatter.ofPattern(mDateFormat);
-        }
 
         // 自动清理旧日志（如果设置了天数）
         if (mAutoCleanDays > 0) {
@@ -514,13 +499,9 @@ public class CrashHandler implements Thread.UncaughtExceptionHandler {
      * 获取格式化时间字符串
      */
     private String getFormattedTime() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && mDateTimeFormatter != null) {
-            return LocalDateTime.now().format(mDateTimeFormatter);
-        } else {
-            @SuppressLint("SimpleDateFormat")
-            SimpleDateFormat sdf = new SimpleDateFormat(mDateFormat);
-            return sdf.format(new Date());
-        }
+        @SuppressLint("SimpleDateFormat")
+        SimpleDateFormat sdf = new SimpleDateFormat(mDateFormat);
+        return sdf.format(new Date());
     }
 
     /**

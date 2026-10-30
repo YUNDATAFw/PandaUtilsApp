@@ -1,8 +1,8 @@
 # PandaUtilsApp Registry 模块重构计划
 
-> **文档版本**：v1.2  
+> **文档版本**：v1.3  
 > **创建日期**：2026-10-24  
-> **最近更新**：2026-10-29（Phase 2 全部完成：Redo Log / 读写锁 / 事务 / 后台 Compact / rename 兜底 / WAL 轮转；附 v3 详细规划）  
+> **最近更新**：2026-10-30（Phase 3 收尾：四份文档定稿、PLAN 回写完成；代码测试基线为 2026-10-29 的 258 用例 × debug+release 全绿）  
 > **负责模块**：`app/pandaLibrary/src/main/java/cn/panda/utils/library/Registry/` 及相关序列化/存储组件  
 > **目标**：解决数据丢失/损毁风险、修复核心 Bug、补全缺失功能、建立可靠的嵌入式键值存储引擎
 
@@ -10,7 +10,7 @@
 
 ## 1. 项目现状速览
 
-> 下表为 **2026-10-24 初次审计时的状态**，仅作历史对照。截至 2026-10-29，标 🔴/🟠 的 P0/P1 项已全部修复，Phase 0-2 已完成；当前缺口见 Phase 3（v3.0）。
+> 下表为 **2026-10-24 初次审计时的状态**，仅作历史对照。截至 2026-10-29，标 🔴/🟠 的 P0/P1 项已全部修复，Phase 0-3 已完成；后续进阶优化见 Phase 4。
 
 | 维度 | 审计时现状（已修复） | 原风险等级 |
 |------|------|----------|
@@ -38,7 +38,7 @@
 | **P1-2** | **全链路 CRC32 校验和** | `FileBackend.java` | CRC32 校验和落盘 + 加载时校验；损坏文件抛 `FileCorruptedException` | ✅ 完成 |
 | **P1-3** | **修复 MsgPack 核心编码 Bug** | `MsgPackCodec.java`, `Serializer.java` | Double 用 `0xCB`、Long 分支修正、Set 数组化、Map key 限 String、单测覆盖所有类型往返 | ✅ 完成 |
 | **P1-4** | **`saveAsync()` 单写线程队列 + 快照隔离** | `Registry.java`, `FileBackend.java` | 锁内 `serializeToBytes()` 生成快照、锁外写文件；`saveAsync()` 单线程队列合并重复请求 | ✅ 完成 |
-| **P1-5** | **`keyCount` 扩为 4 字节 + 兼容旧文件** | `FileBackend.java` | 默认写 V1（1 字节 keyCount + 加载时扫描索引，>255 键仍可正确还原）；`enableV2Format()` 显式写 V2（4 字节 keyCount）；旧文件按版本号自动识别 | ✅ 完成 |
+| **P1-5** | **`keyCount` 扩为 4 字节 + 兼容旧文件** | `FileBackend.java` | 当时：默认写 V1、`enableV2Format()` 写 V2，旧文件按版本号识别；**v3.0 起 V1/V2 仅作迁移输入，写入 API 已删除**，打开时自动升级为 V3（见 `MIGRATION_GUIDE.md`） | ✅ 完成 |
 | **P1-6** | **`IdManager` 并发安全重构** | `IdManager.java` | `ConcurrentLinkedQueue` + `AtomicLong` + `synchronized` bitmap；并发安全 | ✅ 完成 |
 
 ---
@@ -70,7 +70,7 @@
 | **`flushDirtyThreshold` 默认值** | 默认 `1`：每次数据/关系变更后立即异步落盘。属配置级低频（每次写入一次保存），开发者可自行调大或设为 `<=0` 关闭 |
 | **`encryptionKey`** | 加密尚未实现，`RegistrySettings.setEncryptionKey(non-null)` 与 `Registry` 构造器都抛 `UnsupportedOperationException`（fail-fast，避免误以为已加密而明文落盘） |
 | **关系持久化** | 正式持久化到主文件 V3 关系段（`RelationCodec`），不再依赖 REF/ASSOC 数据条目；V1/V2 旧文件仍从数据条目重建关系，首次保存升级为 V3 |
-| **格式升级策略** | 读到 V3 后一律写 V3；`setVersion(1/2)` 仅为显式逃生口，且关系段非空时拒绝写旧格式（抛 `IllegalStateException`） |
+| **格式升级策略** | 读到 V1/V2 时自动迁移为 V3 并覆盖主文件（保留 `.legacy.bak`），不再提供写 V1/V2 的 API；V3 保持 V3；首次写 TTL 升 V4 且不回退 |
 | **删除被引用 key** | 级联删除该 key 作为 source/target 的所有关系（`RelationManager.removeAllFor`） |
 | **悬空关系** | 加载时自动清理 source/target 已不存在的悬空关系及冲突关系，并 `markDirty` 使清理结果落盘 |
 | **autoCompact 归属** | 从 `FileBackend.save()` 移到 `Registry.prepareForSave()`（Registry 锁内），compact 后刷新 `indexTable/idManager`，避免异步保存线程替换索引导致 Registry 缓存 offset 失效 |
@@ -79,15 +79,19 @@
 | **定时刷盘时序** | 构造器先 `rebuildRelations()` 再启动定时刷盘/ShutdownHook，避免首轮 flush 在关系表为空时把关系段覆盖为空 |
 | **异步保存语义** | `saveAsync()` 只写主文件，不写 WAL；WAL（undo 历史）仅由同步 `save()`/`close()` 落盘 |
 
-#### V3 文件格式
+#### V3 / V4 文件格式
 
 ```
-header(39B) | idSection(nextId 8B + bitmap) | index | data | relations
+V3: header(39B) | idSection(nextId 8B + bitmap) | index | data | relations
+V4: header(47B) | idSection | index | data | relations | ttlMetadata
 ```
 
-- 头偏移：`keyCount=7`、`indexOffset=11`、`dataOffset=15`、`relationsOffset=19`、`relationsLength=23`、`nextId=27`、`crc=35`
-- 约束：`relationsOffset + relationsLength == fileSize`
+- V3 头偏移：`keyCount=7`、`indexOffset=11`、`dataOffset=15`、`relationsOffset=19`、`relationsLength=23`、`nextId=27`、`crc=35`
+- V4 在 `nextId` 后追加 `metaOffset=35`、`metaLength=39`，`crc=43`
+- 约束：`relationsOffset + relationsLength == fileSize`（V3）或 `== metaOffset`（V4）
 - 关系段：`count(4) + [type(1) + srcLen(2) + src + tgtLen(2) + tgt]`，按 `(type, source, target)` 排序保证确定性；编码/解码都做边界校验
+- TTL 扩展段：`version(4) + count(4) + [nameLen(4) + name + expireAt(8)]`，按 key 升序；无 TTL 时保持 V3
+- 完整字节布局见 `docs/FORMAT_V3.md`
 
 **本轮验证（2026-10-28）**：
 - `:app:pandaLibrary:test` BUILD SUCCESSFUL：`testDebugUnitTest` 79 / `testReleaseUnitTest` 79，0 failures / 0 errors / 0 skipped
@@ -102,7 +106,7 @@ header(39B) | idSection(nextId 8B + bitmap) | index | data | relations
   - `RegistryRelationPersistenceTest`（6）：ref/oneway/mutual 重开保留、dissociate 不复活、删 key 级联、悬空关系加载清理并落盘、V1 升级 V3、encryptionKey fail-fast
   - `FileBackendAutoCompactTest`（6）：dataLength 不含扩容容量、autoCompact 回收死值、关闭后保留垃圾、compressThreshold 生效/禁用/高阈值
   - `RelationCodecTest`（6）：空集合、确定性排序与往返、截断/超大 count/未知类型/尾部多余字节拒绝
-  - `FileBackendV2FormatTest`（6）：V1/V2 显式写入往返、默认 V3、V2 支持 >255 键、关系段要求 V3
+  - `LegacyFormatReadTest`（7）+ `LegacyMigrationTest`（16）：V1/V2 只读解析、自动迁移覆盖、`.legacy.bak`、关系改写 NULL、丢弃项统计、失败不返回半迁移实例
   - `RegistryAsyncSaveTest`（3）：`flushDirtyThreshold=1` 自动落盘数据+关系、4 线程并发写 + 异步保存后无丢更新、异步保存挂起时同步 save 保留最新值
 
 ---
@@ -162,11 +166,11 @@ header(39B) | idSection(nextId 8B + bitmap) | index | data | relations
 
 ---
 
-### Phase 3：v3.0 功能补全 🟡 **下一步（预计 3 周 / 15-20 人日）**
+### Phase 3：v3.0 功能补全 ✅ **已完成（2026-10-29，258 用例 × debug+release 全绿）**
 
 > **v3.0 定位**：Phase 0-2 已把 Registry 从「会静默丢数据的键值文件」变成「有 redo、有 CRC、有事务、有自动回收的嵌入式存储引擎」。
-> v3.0 要解决的是**可用性缺口**：类型不全、无约束、无变更通知、无过期、无导入导出、无观测能力。
-> **v3.0 不改动磁盘主格式**（仍写 V3），只在 P3-4 引入可选 V4 扩展段；所有新能力默认关闭或零开销，保证已有调用方行为不变。
+> v3.0 补齐**可用性缺口**：类型不全、无约束、无变更通知、无过期、无导入导出、无观测能力。
+> **v3.0 默认仍写 V3**，只在存在 TTL 元数据时写 V4 扩展段；所有新能力默认关闭或零开销，已有调用方行为不变（未知类型由静默 NULL 改为 fail-fast 属有意破坏性修复）。
 
 #### 实施原则
 
@@ -178,17 +182,17 @@ header(39B) | idSection(nextId 8B + bitmap) | index | data | relations
 
 #### 任务清单与顺序
 
-| 顺序 | Task ID | 任务 | 新增/核心文件 | 关键设计 | 工作量 | 风险 |
-|------|---------|------|---------------|----------|--------|------|
-| 0 | **P3-0** | **基线固化与格式文档** | `docs/FORMAT_V3.md`, `docs/DESIGN_DOC.md` | 初始化 git + 首个 tag；把 V3 header/索引/关系段/redo 记录逐字段写清；补「格式黄金样本」测试（固定字节 → 解析 → 断言） | 1 天 | 低 |
-| 1 | **P3-1** | **缺失类型编解码** | `MsgPackCodec.java`, `Serializer.java` | `DATETIME`=ISO-8601 字符串 + epoch millis、`TIMESTAMP`=`Instant`↔int64 epoch ms、`TUPLE`=定长异构数组、`MULTI`=有序多值（默认不去重）。**同时修 `Serializer.getTypeId()`：当前 `LocalDateTime/Instant/数组` 会落到 `NULL`，属静默数据丢失**。⚠️ 本模块 `minSdk=24` 且未开 core library desugaring，**禁止直接依赖 `java.time.*`**（见 D12） | 3 天 | 中 |
-| 2 | **P3-2** | **可选 Schema 校验** | `SchemaRegistry.java`, `Schema.java`（注解）, `SchemaViolationException.java` | 模式 `OFF/LENIENT/STRICT`；先支持类型 / 必填 / 枚举 / 数值区间，不引入 JSON Schema；校验点放在 `writeValue()`，错误信息含 key + 期望 + 实际 | 3 天 | 中 |
-| 3 | **P3-3** | **变更监听/订阅** | `ChangeListener.java`, `RegistryEvent.java` | 事件含 `type/key/oldValue/newValue/seq/txId/timestamp`；写锁内收集、**锁外回调**（防死锁）；支持前缀过滤与批量合并；回调异常只记录不影响写入 | 3 天 | 中 |
-| 4 | **P3-4** | **TTL 过期清理** | `TtlManager.java`, `FileBackend.java`(V4 扩展段) | `setTtl(key, durationMs)` / `getTtl` / `persist`；持久化到 **V4 扩展段**（header 增加 `metaOffset/metaLength`），过期删除走正常 `delete()`（级联关系 + redo）；后台最小堆 + 单线程调度；V3 文件仍可读，首次写 TTL 时升级 V4 | 3 天 | **高** |
-| 5 | **P3-5** | **导入/导出** | `RegistryExporter.java`, `RegistryImporter.java` | `exportJson(prefix)` 流式输出（二进制 value 用 Base64）；`importJson(json, REPLACE\|SKIP\|MERGE)` 用**单个事务**整体提交，失败全回滚 | 2 天 | 中 |
-| 6 | **P3-6** | **指标暴露** | `RegistryMetrics.java` | 零依赖：读写计数、P50/P99（固定桶直方图）、命中率、文件/redo/WAL 大小、compact 次数与耗时；`snapshot()` 返回不可变值对象；Micrometer 适配层 `compileOnly` | 2 天 | 低 |
-| 7 | **P3-7** | **备份/快照 API** | `SnapshotManager.java` | `createSnapshot(tag)`：先 `save()` 再复制 `.regbin`(+`.redo`/`.wal`) 到 `snapshots/<tag>/` + `manifest.json`（版本/CRC/时间/key 数）；`restoreSnapshot(tag)` 校验后原子替换；`keepN` 轮转 | 2 天 | 中 |
-| 8 | **P3-8** | **文档与迁移指南** | `docs/API.md`, `docs/MIGRATION_GUIDE.md` | V1/V2/V3/V4 兼容矩阵；`autoCompact/redo/flush` 调参建议；常见误用（`getRelations()` 返回内部对象、并发遍历） | 1 天 | 低 |
+| 顺序 | Task ID | 任务 | 新增/核心文件 | 关键设计 | 状态 |
+|------|---------|------|---------------|----------|------|
+| 0 | **P3-0** | **基线固化与格式文档** | `docs/FORMAT_V3.md`, `docs/DESIGN_DOC.md` | git 基线 `8717415` + tag `v2-phase2-complete`；V3/V4 header、索引/关系/TTL 段、redo/WAL 记录逐字段文档化；`LegacyFixture` 冻结 V1/V2 字节，`FileBackendCorruptionTest` 按 header 偏移验伤，`RelationCodecTest` 锁定关系段字节序 | ✅ 完成 |
+| 1 | **P3-1** | **缺失类型编解码** | `MsgPackCodec.java`, `Serializer.java`, `RegistryDateTime/Timestamp/Tuple/Multi.java` | `DATETIME`=epoch millis + ISO-8601、`TIMESTAMP`=int64 epoch ms、`TUPLE`=定长异构、`MULTI`=有序可重复；`getTypeId()` 对未知类型抛 `InvalidTypeError`，不再静默落 `NULL`；模块内禁用 `java.time.*`（D12） | ✅ 完成 |
+| 2 | **P3-2** | **可选 Schema 校验** | `SchemaRegistry.java`, `Schema.java`, `SchemaViolationException.java` | `OFF/LENIENT/STRICT`，默认 `OFF`；类型/必填/枚举/数值区间；校验点在写路径持久化之前，历史回放不校验 | ✅ 完成 |
+| 3 | **P3-3** | **变更监听/订阅** | `ChangeListener.java`, `RegistryEvent.java` | 事件含 `type/key/oldValue/newValue/seq/txId/timestamp`；写锁内收集、锁外回调；前缀过滤 + 批次合并；事务提交只投递一次，回滚丢弃整批 | ✅ 完成 |
+| 4 | **P3-4** | **TTL 过期清理** | `TtlManager.java`, `FileBackend.java`(V4 扩展段) | 绝对 `expireAt` 持久化到 V4 末尾扩展段（`metaOffset/metaLength`）；最小堆 + 单线程调度；过期走正常 `delete()`（级联关系 + redo）；V3 仍可读写，首次写 TTL 升 V4 且不回退 | ✅ 完成 |
+| 5 | **P3-5** | **导入/导出** | `RegistryExporter.java`, `RegistryImporter.java` | JSON `format=panda-utils/registry-export`、`formatVersion=1`；标量原生 JSON，其余类型原始 MsgPack payload Base64；TTL 导出剩余毫秒；`REPLACE/SKIP/MERGE`；导入整体原子回滚，关系 best-effort | ✅ 完成 |
+| 6 | **P3-6** | **指标暴露** | `RegistryMetrics.java`, `RegistryMetricsMicrometer.java` | 零依赖固定桶直方图（P50/P99/max）、命中率、文件/redo/WAL 大小、compact 次数/耗时、key/undo/redo/版本；`Snapshot` 不可变；Micrometer `compileOnly`，23 个 gauge | ✅ 完成 |
+| 7 | **P3-7** | **备份/快照 API** | `SnapshotManager.java`, `SnapshotException.java` | 受 `ContentFileAccess` 扁平 URI 限制，同目录平铺 `<name>.snapshot.<tag>.regbin/.redo/.wal/.manifest.json`；manifest 含 size+CRC32；恢复需先 `close()`，校验后 `.restore.tmp`/`.restore.bak` 原子替换并移除快照外日志；默认保留 5 份 | ✅ 完成 |
+| 8 | **P3-8** | **文档与迁移指南** | `docs/API.md`, `docs/MIGRATION_GUIDE.md` | V1/V2/V3/V4 兼容矩阵；自动迁移/`.legacy.bak`/`MigrationReport`/失败回滚；`autoCompact/redo/flush` 调参建议；明确 `getRelations()` 不是公开变更入口 | ✅ 完成 |
 
 #### 依赖关系
 
@@ -204,9 +208,9 @@ P3-3 ──► P3-6
 - P3-4 唯一会动磁盘布局，放在 Schema/监听稳定之后，避免格式返工。
 - P3-5/P3-7 可并行，但都依赖 P3-1。
 
-#### v3.0 需确认的决策点
+#### v3.0 决策点（已确认）
 
-| # | 决策点 | 选项 | 推荐 |
+| # | 决策点 | 选项 | 结论 |
 |---|--------|------|------|
 | **D7** | TTL 元数据存哪 | A) V4 新增扩展段（`metaOffset/metaLength`）<br>B) 复用保留 key（`@ttl/<key>`） | **A**：B 会污染 key 空间、污染 `list()`，且删除语义混乱 |
 | **D8** | `MULTI` 语义 | A) 有序 List、允许重复<br>B) 去重 Set | **A**：与 `LIST` 区分靠「同 key 多次 `add`」，去重可由业务层做 |
@@ -214,6 +218,29 @@ P3-3 ──► P3-6
 | **D10** | 快照是否含 redo/WAL | A) 只快照主文件<br>B) 主文件 + redo + WAL | **B**：`createSnapshot` 前已 `save()`，redo 为空；带上 WAL 可保留 undo 历史，代价小 |
 | **D11** | 指标是否引 Micrometer | A) 纯自研<br>B) `compileOnly` 适配 | **B**：核心零依赖，接入方按需加 |
 | **D12** | `java.time` 与 minSdk 24 | A) 模块内不用 `java.time`，DATETIME 存 `epochMillis + ISO 字符串`<br>B) 给模块加 `coreLibraryDesugaring`（`desugar_jdk_libs`，约 +200KB） | **A**：零体积代价、无构建配置变更；`DATETIME` 的语义仍用 ISO-8601 字符串表达。若上层明确需要 `LocalDateTime`，再加 B |
+
+#### Phase 3 验证（2026-10-29）
+
+- `.\gradlew.bat :app:pandaLibrary:test --console=plain --rerun-tasks` **BUILD SUCCESSFUL**
+  - `testDebugUnitTest`：258 tests / 0 failures / 0 errors / 0 skipped
+  - `testReleaseUnitTest`：258 tests / 0 failures / 0 errors / 0 skipped
+- `.\gradlew.bat :app:assembleDebug --console=plain` **BUILD SUCCESSFUL**
+- Phase 3 新增/扩展用例：
+
+| 测试类 | 数量 | 覆盖点 |
+|--------|------|--------|
+| `RegistryTypesTest` | 19 | DATETIME/TIMESTAMP/TUPLE/MULTI 往返、未知类型 fail-fast、数组降级 |
+| `MsgPackCodecTest` | 14 | 新增类型负载编码、整数宽度、边界值 |
+| `SchemaValidationTest` | 18 | OFF/LENIENT/STRICT、类型/必填/枚举/区间、事务与 retype 校验点 |
+| `ChangeListenerTest` | 17 | 前缀过滤、批次合并、锁外回调、事务单次投递、异常隔离 |
+| `TtlTest` | 23 | 设置/读取/清除、V3→V4 升级不回退、后台过期、purge、级联删除 |
+| `ImportExportTest` | 28 | JSON 结构、Base64 往返、REPLACE/SKIP/MERGE、前缀过滤、原子回滚、关系 best-effort |
+| `RegistryMetricsTest` | 11 | 计数/命中率/直方图桶、失败写不计数、snapshot 不可变 |
+| `SnapshotManagerTest` | 14 | 创建/恢复/轮转、manifest CRC、关闭校验、缺失日志清理、失败清理 |
+| `LegacyFormatReadTest` | 7 | V1/V2 只读解析、版本识别、损坏 header 拒绝 |
+| `LegacyMigrationTest` | 16 | 自动迁移覆盖、`.legacy.bak`、关系改写 NULL、丢弃统计、失败不返回半迁移实例 |
+
+> 其余测试类为 Phase 1/2 既有回归，合计 27 个 Registry 测试类（257 用例）+ `ExampleUnitTest`（1）= 258。
 
 
 ---
@@ -236,7 +263,7 @@ P3-3 ──► P3-6
 |---|--------|------|------|------|
 | **D1** | **WAL 模式** | A) 纯 Redo Log（写前追加）<br>B) 混合：Redo + 定期 Checkpoint | **A** | ✅ **A**（P2-1 落地，`save()` 即 Checkpoint） |
 | **D2** | **并发模型** | A) `ReentrantReadWriteLock`（改动小）<br>B) MVCC + Copy-on-Write（高性能、无锁读） | **B** 长期收益大 | ✅ **A**（P2-2 落地；MVCC 留待有实测瓶颈再评估） |
-| **D3** | **Schema 强制性** | A) 可选（默认关，注册后生效）<br>B) 强制（注册后必须符合） | **A** | ⏳ 待 v3.0（见 D9） |
+| **D3** | **Schema 强制性** | A) 可选（默认关，注册后生效）<br>B) 强制（注册后必须符合） | **A** | ✅ **A**（P3-2 落地，默认 `OFF`，见 D9） |
 | **D4** | **SAF/ContentProvider 支持** | A) 全量缓存到临时文件<br>B) 明确不支持，文档标注 | **B** | ✅ **B**（`ContentFileAccess` 仅支持整文件读 + tmp/rename，随机读写不承诺） |
 | **D5** | **分段文件/LSM 引入时机** | A) Phase 4 按需<br>B) Phase 2 同步重构 | **A** | ✅ **A** |
 | **D6** | **加密存储** | A) 内置 AES-GCM<br>B) 交给 `FileAccess` 装饰器 | **B** | ✅ **B**（`setEncryptionKey(non-null)` 直接 fail-fast） |
@@ -249,10 +276,11 @@ P3-3 ──► P3-6
 
 | 产出 | 路径 | 说明 | 状态 |
 |------|------|------|------|
-| **设计文档** | `docs/DESIGN_DOC.md` | 数据格式、协议、API、架构图 | ⏳ P3-0/P3-8 |
-| **格式文档** | `docs/FORMAT_V3.md` | V3 字节级布局 + redo 记录格式 | ⏳ P3-0 |
-| **迁移指南** | `docs/MIGRATION_GUIDE.md` | V1/V2/V3/V4 兼容矩阵 | ⏳ P3-8 |
-| **单测套件** | `app/pandaLibrary/src/test/.../Registry/` | 19 个 Registry 测试类 / 109 个用例（+ `ExampleUnitTest` 共 110；debug+release 各跑一遍） | ✅ 已达标 |
+| **设计文档** | `docs/DESIGN_DOC.md` | 分层架构、内存模型、锁/事件、redo/WAL、compact、TTL、导入导出、快照、版本演进、D1-D12 | ✅ P3-0/P3-8 |
+| **格式文档** | `docs/FORMAT_V3.md` | V3/V4 字节级布局、索引/关系/TTL 段、redo/WAL 记录、CRC、V1/V2 差异 | ✅ P3-0 |
+| **API 文档** | `docs/API.md` | 读写/类型/关系/事务/Schema/TTL/监听/指标/导入导出/快照 API 与示例、调优建议 | ✅ P3-8 |
+| **迁移指南** | `docs/MIGRATION_GUIDE.md` | V1/V2/V3/V4 兼容矩阵、自动迁移、`.legacy.bak`、`MigrationReport`、失败回滚、破坏性变化 | ✅ P3-8 |
+| **单测套件** | `app/pandaLibrary/src/test/.../Registry/` | 27 个 Registry 测试类（257 用例）+ `ExampleUnitTest`（1）= 258；debug+release 各跑一遍 | ✅ 已达标 |
 | **压测套件** | `app/pandaLibrary/src/androidTest/...` | 10k ops/s 持续 5 分钟无错误 | ⏳ Phase 4 |
 | **崩溃恢复测试** | `RegistryRedoRecoveryTest` / `FileBackendSaveDurabilityTest` | 裸 JVM 模拟未落盘 + 在途快照，已覆盖 | ✅ 已达标（真机断电仍建议补） |
 | **基准报告** | `docs/BENCHMARK_REPORT.md` | 修复前后启动耗时、P50/P99、内存、文件大小 | ⏳ Phase 4 |
@@ -265,8 +293,8 @@ P3-3 ──► P3-6
 |--------|----------|----------|------|
 | **M1: 生存性就绪** | Week 2 末 | Phase 1 全部通过；杀进程不丢数据、文件损坏可检测、MsgPack 往返零损耗 | ✅ 达成 |
 | **M2: 核心可靠** | Week 5 末 | Phase 2 全部通过；WAL 回放零丢失、事务 ACID、并发读写无竞态、Compact 自动化 | ✅ 达成（2026-10-29，110×2 用例全绿） |
-| **M3: 功能完整** | Week 8 末 | Phase 3 全部通过；Schema/监听/TTL/导入导出/指标可用、文档完善 | ⏳ 待启动 |
-| **M4: 生产就绪** | Week 10 末 | 全套测试通过、基准报告达标、无 P0/P1 残留、文档齐全 | ⏳ 待启动 |
+| **M3: 功能完整** | Week 8 末 | Phase 3 全部通过；Schema/监听/TTL/导入导出/指标/快照可用、文档完善 | ✅ 达成（2026-10-29，258×2 用例全绿） |
+| **M4: 生产就绪** | Week 10 末 | 全套测试通过、基准报告达标、无 P0/P1 残留、文档齐全 | 🟡 部分达成：单测/文档已就绪；压测与基准报告转 Phase 4 |
 
 ---
 
@@ -288,24 +316,29 @@ P3-3 ──► P3-6
 | Schema 校验性能开销 | 低 | 低 | 默认 `OFF`；仅在注册 Schema 的键路径上拦截；热路径无 Schema 则零开销 |
 | TTL 引入 V4 格式导致兼容回退 | 中 | 高 | V3 仍可读可写；首次写 TTL 才升 V4；升级前后各留一组「格式黄金样本」测试；升级前 `createSnapshot` |
 | 变更监听在写锁内回调导致死锁 | 中 | 高 | 强制「锁内收集事件、锁外回调」；回调异常吞掉并记录；补并发用例 |
-| 旧版本数据无法迁移 | 低 | 高 | P3-8 提供 `RegistryMigrator` + `MIGRATION_GUIDE`，支持 V1/V2/V3/V4 逐级升级 |
-| 当前目录不是 git 仓库，无回滚点 | 高 | 高 | **P3-0 第一件事**：`git init` + 提交当前全绿状态 + 打 tag `v2-phase2-complete` |
+| 旧版本数据无法迁移 | 低 | 高 | 已实现 `LegacyFormatMigrator` + `MigrationReport`，V1/V2 打开即迁移并保留 `.legacy.bak`；详见 `MIGRATION_GUIDE.md` |
+| 无回滚点导致无法回退 | 低 | 高 | ✅ 已建立基线：commit `8717415` + tag `v2-phase2-complete`；Phase 3 完成后打 `v3.0` tag |
 
 ---
 
 ## 8. 下一步行动
 
-1. **建立版本基线（最高优先级）**：当前目录不是 git 仓库，Phase 2 的全部改动没有任何回滚点。立即 `git init` → 提交当前全绿状态 → `git tag v2-phase2-complete`。
-2. **确认 v3.0 决策点 D7-D12**（TTL 存储位置 / `MULTI` 语义 / Schema 默认模式 / 快照范围 / 指标依赖 / `java.time` 兼容策略）。
-3. **按序启动 Phase 3**：P3-0（格式文档 + 黄金样本）→ P3-1（类型补全，顺带修 `getTypeId()` 落 `NULL` 的静默丢失）→ P3-2 → P3-3 → P3-4 → P3-5 → P3-6 → P3-7 → P3-8。
-4. **每完成一项**跑 `:app:pandaLibrary:test`（debug + release）与 `:app:assembleDebug`，并同步更新本文档的「验证」小节。
-5. **技术债清单（不阻塞 v3.0，但需记录）**：
-   - `Registry.getRelations()` 返回内部可变对象，外部读写绕过锁 → 建议返回只读视图或快照。
+Phase 3（v3.0）已完成，`docs/` 四份文档与 258 个用例（debug+release）均已就绪。后续工作：
+
+1. **固化 v3.0 基线**：提交 Phase 3 全部改动（源码 + 测试 + `docs/` + `PLAN.md`），打 tag `v3.0`。
+2. **Phase 4：性能与规模化**
+   - 补 `androidTest` 压测（10k ops/s 持续 5 分钟无错误）。
+   - 产出 `docs/BENCHMARK_REPORT.md`：启动耗时、读写 P50/P99、内存占用、文件大小。
+   - 评估大文件启动策略（分段加载/LSM），仅在基准证明必要时启动。
+3. **真机可靠性验证**：在 API 24/25 与主流 ROM 上验证杀进程后 redo 回放、`.bak` 自动回退、快照创建/恢复。
+4. **技术债清单（不阻塞 v3.0，但需记录）**：
+   - `Registry.getRelations()` 返回内部可变对象，外部读写绕过锁 → 建议后续返回只读视图或快照。
    - `compactWal()` 会清空 redo 栈 → 已文档化，但调用方需知晓。
    - `maxEntries`/`maxDepth` 轮转后最旧 undo 历史不可撤销。
    - 事务 `commit()` 失败即结束，不支持重试。
    - `ContentFileAccess` 无随机读写，纯 SAF 场景性能取决于整文件读写。
-   - `CrashHandler` 仍在用 `java.time.LocalDateTime`（minSdk=24 且无 desugaring），崩溃处理路径在 API 24/25 上可能二次崩溃 → 建议随 P3-1 一起改为 `SimpleDateFormat`/`epochMillis`。
+   - 加密仍未实现，`setEncryptionKey(non-null)` 直接抛异常；如需加密应实现 `FileAccess` 装饰器。
+   - Micrometer 适配为 `compileOnly`，接入方需自行提供 `micrometer-core`。
 
 ---
 
