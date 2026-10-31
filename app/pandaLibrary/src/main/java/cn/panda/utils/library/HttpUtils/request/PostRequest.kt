@@ -1,5 +1,6 @@
 package cn.panda.utils.library.HttpUtils.request
 
+import cn.panda.utils.library.HttpUtils.json.JsonCodec
 import cn.panda.utils.library.HttpUtils.response.ProgressListener
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -57,35 +58,10 @@ class PostRequestImpl(
     }
 
     override fun json(body: Any): PostRequest {
-        // 修复点2：分类型转换为 String，再赋值给 jsonBody
-        this.jsonBody = when (body) {
-            is String -> {
-                // 直接验证 String 类型的 JSON
-                try {
-                    JSONObject(body).toString()
-                } catch (e: Exception) {
-                    throw IllegalArgumentException("Invalid JSON string: ${e.message}")
-                }
-            }
-            is Map<*, *> -> {
-                // Map 转 JSON String
-                JSONObject(body as Map<*, *>).toString()
-            }
-            else -> {
-                // 自定义对象反射转 JSON String
-                JSONObject().apply {
-                    val fields = body.javaClass.declaredFields
-                    fields.forEach { field ->
-                        field.isAccessible = true
-                        val value = field.get(body)
-                        if (value != null) put(field.name, value)
-                    }
-                }.toString()
-            }
-        }
-        // 切换为 JSON 类型，清除 multipart 状态
+        // H2-4：统一走 JsonCodec，支持数组/集合/嵌套/继承/合成字段过滤/null 策略
+        this.jsonBody = JsonCodec.DEFAULT.encode(body)
         clearMultipartState()
-        return this  // 保持链式调用
+        return this
     }
 
     override fun file(name: String, file: File, mediaType: MediaType?): PostRequest {

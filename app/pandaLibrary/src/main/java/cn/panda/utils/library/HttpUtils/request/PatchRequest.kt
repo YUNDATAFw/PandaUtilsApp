@@ -1,5 +1,6 @@
 package cn.panda.utils.library.HttpUtils.request
 
+import cn.panda.utils.library.HttpUtils.json.JsonCodec
 import cn.panda.utils.library.HttpUtils.response.ProgressListener
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -55,25 +56,7 @@ class PatchRequestImpl(
     }
 
     override fun json(body: Any): PatchRequest {
-        // 复用 PostRequest 的 JSON 编码逻辑
-        this.jsonBody = when (body) {
-            is String -> {
-                try { JSONObject(body).toString() }
-                catch (e: Exception) { throw IllegalArgumentException("Invalid JSON string: ${e.message}") }
-            }
-            is Map<*, *> -> JSONObject(body as Map<*, *>).toString()
-            else -> {
-                // 自定义对象反射转 JSON String
-                JSONObject().apply {
-                    val fields = body.javaClass.declaredFields
-                    fields.forEach { field ->
-                        field.isAccessible = true
-                        val value = field.get(body)
-                        if (value != null) put(field.name, value)
-                    }
-                }.toString()
-            }
-        }
+        this.jsonBody = JsonCodec.DEFAULT.encode(body)
         return this
     }
 
