@@ -5,6 +5,9 @@ import static org.junit.Assert.assertTrue;
 import cn.panda.utils.library.HttpUtils.java.DeleteRequestJava;
 import cn.panda.utils.library.HttpUtils.java.DownloadRequestJava;
 import cn.panda.utils.library.HttpUtils.java.GetRequestJava;
+import cn.panda.utils.library.HttpUtils.java.HeadRequestJava;
+import cn.panda.utils.library.HttpUtils.java.OptionsRequestJava;
+import cn.panda.utils.library.HttpUtils.java.PatchRequestJava;
 import cn.panda.utils.library.HttpUtils.java.PostRequestJava;
 import cn.panda.utils.library.HttpUtils.java.PutRequestJava;
 import cn.panda.utils.library.HttpUtils.java.SseRequestJava;
@@ -12,6 +15,9 @@ import cn.panda.utils.library.HttpUtils.java.WebSocketRequestJava;
 import cn.panda.utils.library.HttpUtils.request.DeleteRequest;
 import cn.panda.utils.library.HttpUtils.request.DownloadRequest;
 import cn.panda.utils.library.HttpUtils.request.GetRequest;
+import cn.panda.utils.library.HttpUtils.request.HeadRequest;
+import cn.panda.utils.library.HttpUtils.request.OptionsRequest;
+import cn.panda.utils.library.HttpUtils.request.PatchRequest;
 import cn.panda.utils.library.HttpUtils.request.PostRequest;
 import cn.panda.utils.library.HttpUtils.request.PutRequest;
 import cn.panda.utils.library.HttpUtils.request.SseRequest;
@@ -60,6 +66,21 @@ public class HttpJavaParityTest {
     @Test
     public void deleteRequestParity() {
         assertParity(DeleteRequest.class, DeleteRequestJava.class);
+    }
+
+    @Test
+    public void patchRequestParity() {
+        assertParity(PatchRequest.class, PatchRequestJava.class);
+    }
+
+    @Test
+    public void headRequestParity() {
+        assertParity(HeadRequest.class, HeadRequestJava.class);
+    }
+
+    @Test
+    public void optionsRequestParity() {
+        assertParity(OptionsRequest.class, OptionsRequestJava.class);
     }
 
     @Test

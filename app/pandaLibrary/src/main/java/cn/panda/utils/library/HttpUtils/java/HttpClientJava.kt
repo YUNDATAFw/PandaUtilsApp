@@ -1389,6 +1389,16 @@ class PatchRequestJava(private val request: PatchRequest) {
         return this
     }
 
+    fun uploadProgress(listener: ProgressListener): PatchRequestJava {
+        request.uploadProgress(listener)
+        return this
+    }
+
+    fun multipart(body: MultipartBody): PatchRequestJava {
+        request.multipart(body)
+        return this
+    }
+
     fun onStart(listener: StartListener): PatchRequestJava {
         request.onStart { listener.onStart() }
         return this
