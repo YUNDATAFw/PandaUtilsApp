@@ -1,6 +1,12 @@
 package cn.panda.utils.library.HttpUtils.client
 
+import cn.panda.utils.library.HttpUtils.download.DownloadConfig
+import cn.panda.utils.library.HttpUtils.download.DownloadTask
 import cn.panda.utils.library.HttpUtils.request.*
+import cn.panda.utils.library.HttpUtils.sse.SseClient
+import cn.panda.utils.library.HttpUtils.sse.SseConfig
+import cn.panda.utils.library.HttpUtils.websocket.WebSocketConfig
+import cn.panda.utils.library.HttpUtils.websocket.WebSocketSession
 import okhttp3.*
 import okhttp3.ConnectionPool
 import java.io.File
@@ -39,6 +45,28 @@ class HttpClient private constructor(
     fun sse(url: String): SseRequest = SseRequestImpl(client, absoluteUrl(url))
     fun webSocket(url: String): WebSocketRequest = WebSocketRequestImpl(client, absoluteUrl(url))
 
+    // ------------------------------------------------------------ H3：流式模块
+
+    /** 底层 OkHttpClient（流式模块 / Java 门面复用）。 */
+    internal val okHttpClient: OkHttpClient get() = client
+
+    /** H3-1：创建独立下载任务（单连接 / 多连接 / 断点续传 / 限速）。 */
+    fun downloadTask(
+        url: String,
+        targetFile: File,
+        config: DownloadConfig = DownloadConfig()
+    ): DownloadTask = DownloadTask(client, absoluteUrl(url), targetFile, config)
+
+    /** H3-2：创建 SSE 客户端（事件模型 / 心跳 / Last-Event-ID 续传）。 */
+    fun sseClient(url: String, config: SseConfig = SseConfig()): SseClient =
+        SseClient(client, absoluteUrl(url), config)
+
+    /** H3-3：创建 WebSocket 会话（状态机 / 有界队列 / 指数退避重连）。 */
+    fun webSocketSession(
+        url: String,
+        config: WebSocketConfig = WebSocketConfig()
+    ): WebSocketSession = WebSocketSession(client, absoluteUrl(url), config)
+
     /**
      * H2-2：相对路径拼接 `baseUrl`。
      *
@@ -46,7 +74,7 @@ class HttpClient private constructor(
      * - 相对路径（`/user` 或 `user`）拼成 `baseUrl + "/" + path`；
      * - 没有配置 `baseUrl` 时原样返回（由 `resolveUrl()` 兜底补 `https://`）。
      */
-    private fun absoluteUrl(url: String): String {
+    internal fun absoluteUrl(url: String): String {
         val base = baseUrl?.takeIf { it.isNotBlank() } ?: return url
         val lower = url.lowercase()
         if (lower.startsWith("http://") || lower.startsWith("https://") ||

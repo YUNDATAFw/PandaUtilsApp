@@ -96,6 +96,23 @@ class HttpClientJava private constructor(private val client: HttpClient) {
         return WebSocketRequestJava(client.webSocket(url))
     }
 
+    // ------------------------------------------------------------ H3-5：流式模块
+
+    /** H3-1：创建下载任务（Java Builder 风格，配置后 `start()`）。 */
+    fun downloadTask(url: String, targetFile: File): DownloadTaskJava {
+        return DownloadTaskJava(client.okHttpClient, client.absoluteUrl(url), targetFile)
+    }
+
+    /** H3-2：创建 SSE 客户端（Java Builder 风格，配置后 `connect()`）。 */
+    fun sseClient(url: String): SseClientJava {
+        return SseClientJava(client.okHttpClient, client.absoluteUrl(url))
+    }
+
+    /** H3-3：创建 WebSocket 会话（Java Builder 风格，配置后 `connect()`）。 */
+    fun webSocketSession(url: String): WebSocketSessionJava {
+        return WebSocketSessionJava(client.okHttpClient, client.absoluteUrl(url))
+    }
+
     fun shutdown(graceful: Boolean) {
         client.shutdown(graceful)
     }

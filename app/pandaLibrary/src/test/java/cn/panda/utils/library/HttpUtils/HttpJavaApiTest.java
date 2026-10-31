@@ -6,17 +6,24 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import cn.panda.utils.library.HttpUtils.client.MemoryCookieJar;
+import cn.panda.utils.library.HttpUtils.download.DownloadState;
 import cn.panda.utils.library.HttpUtils.java.CompleteListener;
+import cn.panda.utils.library.HttpUtils.java.DownloadProgressListener;
+import cn.panda.utils.library.HttpUtils.java.DownloadTaskJava;
 import cn.panda.utils.library.HttpUtils.java.FailureListener;
 import cn.panda.utils.library.HttpUtils.java.FailureWithBodyListener;
 import cn.panda.utils.library.HttpUtils.java.HttpClientConfig;
 import cn.panda.utils.library.HttpUtils.java.HttpClientJava;
 import cn.panda.utils.library.HttpUtils.java.ResponseListener;
+import cn.panda.utils.library.HttpUtils.java.SseClientJava;
 import cn.panda.utils.library.HttpUtils.java.SuccessListener;
 import cn.panda.utils.library.HttpUtils.java.SuccessPredicate;
+import cn.panda.utils.library.HttpUtils.java.WebSocketSessionJava;
 import cn.panda.utils.library.HttpUtils.response.HttpCallback;
 import cn.panda.utils.library.HttpUtils.response.HttpResponse;
 import cn.panda.utils.library.HttpUtils.response.ProgressListener;
+import cn.panda.utils.library.HttpUtils.sse.SseState;
+import cn.panda.utils.library.HttpUtils.websocket.WsState;
 import okhttp3.Dispatcher;
 import okhttp3.MediaType;
 import okhttp3.MultipartBody;
@@ -450,5 +457,84 @@ public class HttpJavaApiTest {
                 .defaultHeaders(map)
                 .build();
         configured.shutdown();
+    }
+
+    @Test(timeout = 30_000)
+    public void javaDownloadTaskWorks() throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(200).setBody("java-download"));
+
+        File target = new File("build/tmp/http-java-download-" + System.nanoTime() + ".bin");
+        target.deleteOnExit();
+
+        DownloadProgressListener progress = (downloaded, total, done) -> { };
+        DownloadTaskJava task = http.downloadTask(server.url("/java-download").toString(), target)
+                .progress(progress);
+
+        assertTrue("Java 下载任务应成功", task.execute());
+        assertEquals(DownloadState.COMPLETED, task.getState());
+        assertEquals("java-download", new String(java.nio.file.Files.readAllBytes(target.toPath()), "UTF-8"));
+        task.shutdown();
+    }
+
+    /** H3-5：流式模块 Java 门面编译契约（只构建，不启动网络）。 */
+    @Test
+    public void streamApiSurfaceCompiles() {
+        File tmp = new File("build/tmp/http-java-stream.bin");
+
+        DownloadTaskJava download = http.downloadTask("https://example.com/file", tmp)
+                .threadCount(2)
+                .resume()
+                .resume(false)
+                .overwrite()
+                .overwrite(false)
+                .speedLimit(1024L)
+                .expectedFileSize(100L)
+                .expectedMd5("d41d8cd98f00b204e9800998ecf8427e")
+                .progress((downloaded, total, done) -> { })
+                .onStateChange((oldState, newState) -> { })
+                .onFinished((state, error) -> { });
+        DownloadState downloadState = download.getState();
+        Throwable downloadError = download.getLastError();
+        download.cancel();
+        download.shutdown();
+
+        SseClientJava sse = http.sseClient("https://example.com/sse")
+                .maxRetries(3)
+                .retryInterval(100L)
+                .maxRetryInterval(1000L)
+                .heartbeatTimeout(500L)
+                .lastEventId("42")
+                .onEvent(event -> { })
+                .onStateChange((oldState, newState) -> { })
+                .onError((error, attempt) -> { })
+                .onClosed(() -> { });
+        SseState sseState = sse.getState();
+        String lastEventId = sse.getLastEventIdValue();
+        sse.cancel();
+        sse.close();
+
+        WebSocketSessionJava ws = http.webSocketSession("wss://example.com/socket")
+                .header("a", "b")
+                .maxRetries(3)
+                .retryInterval(100L)
+                .maxRetryInterval(1000L)
+                .pingInterval(5000L)
+                .queueCapacity(16)
+                .onOpen(webSocket -> { })
+                .onMessage(text -> { })
+                .onMessageBytes(bytes -> { })
+                .onClosing((code, reason) -> { })
+                .onClosed((code, reason) -> { })
+                .onFailure((error, response) -> { })
+                .onStateChange((oldState, newState) -> { });
+        WsState wsState = ws.getState();
+        ws.send("hello");
+        ws.send(ByteString.EMPTY);
+        ws.cancel();
+        ws.shutdown();
+
+        assertNotNull(downloadState);
+        assertNotNull(sseState);
+        assertNotNull(wsState);
     }
 }

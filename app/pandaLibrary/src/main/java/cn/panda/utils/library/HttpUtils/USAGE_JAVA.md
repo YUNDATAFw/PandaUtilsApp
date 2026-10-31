@@ -87,6 +87,16 @@
     - [WebSocketClosingListener](#websocketclosinglistener)
     - [WebSocketClosedListener](#websocketclosedlistener)
     - [WebSocketFailureListener](#websocketfailurelistener)
+- [12. 独立下载任务 (DownloadTaskJava)](#12-独立下载任务-downloadtaskjava)
+  - [12.1 快速开始](#121-快速开始)
+  - [12.2 配置与状态](#122-配置与状态)
+- [13. SSE 客户端 (SseClientJava)](#13-sse-客户端-sseclientjava)
+  - [13.1 事件与连接](#131-事件与连接)
+  - [13.2 配置](#132-配置)
+- [14. WebSocket 会话 (WebSocketSessionJava)](#14-websocket-会话-websocketsessionjava)
+  - [14.1 连接与收发](#141-连接与收发)
+  - [14.2 配置与状态](#142-配置与状态)
+- [15. 上传进度](#15-上传进度)
 
 ---
 
@@ -97,7 +107,6 @@ import cn.panda.utils.library.HttpUtils.java.*;
 import cn.panda.utils.library.HttpUtils.response.*;
 import cn.panda.utils.library.HttpUtils.utils.HttpUtils;
 import cn.panda.utils.library.HttpUtils.interceptor.LogCat;
-import cn.panda.utils.library.HttpUtils.manager.RequestManager;
 
 import okhttp3.MediaType;
 import okhttp3.MultipartBody;
@@ -388,18 +397,27 @@ client.get("https://api.example.com/users")
 
 ### 3.5 请求取消
 
+默认取消只触发 `onCancel`，不进入 `onFailure`：
+
 ```java
 GetRequestJava request = client.get("https://api.example.com/slow")
-    .onFailure((code, error) -> {
-        if (code == 0 && "Canceled".equals(error)) {
-            System.out.println("请求已被取消");
-        }
-    });
+    .onCancel(context -> System.out.println("请求已取消"))
+    .onComplete(() -> System.out.println("结束"));
 
 request.execute();
 
 // 取消请求（支持 Get/Post/Put/Delete/Download/Sse/WebSocket）
 request.cancel();
+```
+
+需要「取消也当失败」时：
+
+```java
+client.get(url)
+    .cancelAsFailure()
+    .onCancel(context -> { })
+    .onFailure((code, error) -> System.out.println("取消：" + error))
+    .execute();
 ```
 
 ### 3.6 Java 请求通用方法详解
@@ -420,7 +438,7 @@ request.cancel();
 
 #### 标签
 
-**`GetRequestJava tag(Object tag)`** — 设置请求标签，用于 `RequestManager` 取消。参数可以是 `String` 或 `Class<?>`。
+**`GetRequestJava tag(Object tag)`** — 设置请求标签，随请求带到 OkHttp `Call`，用于拦截器识别。参数可以是 `String` 或 `Class<?>`。
 
 #### 回调监听（全部返回自身用于链式调用）
 
@@ -438,7 +456,7 @@ request.cancel();
 
 **`void execute()`** — 执行 HTTP 请求（异步，结果通过回调通知）。
 
-**`void cancel()`** — 取消正在执行的请求，触发 `onFailure(code=0, error="Canceled")`。
+**`void cancel()`** — 取消正在执行的请求，触发 `onCancel`（默认不进入 `onFailure`；可用 `cancelAsFailure()` 改语义）。
 
 ---
 
@@ -1474,3 +1492,194 @@ public void leaveRoom(WebSocketRequestJava ws) {
 | 功能 | 连接异常断开或握手失败时触发 |
 | 参数 | `error` — 异常对象；`response` — 可能为 null 的 HTTP 响应 |
 | 对应方法 | `.onFailure((error, response) -> error.printStackTrace())` |
+
+---
+
+## 12. 独立下载任务 (DownloadTaskJava)
+
+`DownloadTaskJava` 是 `DownloadTask` 的 Java Builder 封装（H3-5），配置后调用 `start()` / `execute()`。
+与 `DownloadRequestJava` 的区别：配置固定、状态可查、断点续传元数据落盘、单/多连接统一。
+
+### 12.1 快速开始
+
+```java
+DownloadTaskJava task = client
+    .downloadTask("https://example.com/app.apk", new File(dir, "app.apk"))
+    .threadCount(4)
+    .resume(true)
+    .progress(new DownloadProgressListener() {
+        @Override
+        public void onProgress(long downloaded, long total, boolean done) {
+            // Java 里也可以用 lambda：(downloaded, total, done) -> { }
+        }
+    })
+    .onStateChange((oldState, newState) ->
+        System.out.println(oldState + " -> " + newState))
+    .onFinished((state, error) -> {
+        if (state == DownloadState.COMPLETED) {
+            System.out.println("下载完成");
+        } else {
+            System.out.println("失败/取消：" + error);
+        }
+    });
+
+task.start();                 // 异步
+// 或 boolean ok = task.execute(); // 当前线程同步
+
+task.await(10 * 60 * 1000L);  // 等待终态
+task.cancel();                // 取消
+task.shutdown();              // 释放线程资源
+```
+
+### 12.2 配置与状态
+
+| 方法 | 说明 |
+|------|------|
+| `threadCount(int)` | 连接数，默认 1（单连接） |
+| `resume()` / `resume(boolean)` | 断点续传（服务端必须支持 `206`） |
+| `overwrite()` / `overwrite(boolean)` | 覆盖已存在文件；`resume=true` 时续传优先 |
+| `speedLimit(long)` | 限速（字节/秒），0 不限 |
+| `expectedFileSize(long)` | 期望文件大小 |
+| `expectedMd5(String)` | 期望 MD5 |
+| `progress(DownloadProgressListener)` | 进度 / 速度 / 剩余时间 |
+| `onStateChange(DownloadStateListener)` | 状态变更 |
+| `onFinished(DownloadFinishListener)` | 完成 / 失败 / 取消，恰好一次 |
+| `getState()` / `getLastError()` | 当前状态 / 失败原因 |
+
+状态枚举：`DownloadState.IDLE / RUNNING / COMPLETED / FAILED / CANCELED`。
+
+> `DownloadProgressListener` 是单抽象方法接口，Java 可直接用 lambda；`onSpeed` / `onRemainingTime` 有默认实现。
+
+---
+
+## 13. SSE 客户端 (SseClientJava)
+
+`SseClientJava` 是 `SseClient` 的 Java 封装（H3-5），支持事件对象、心跳超时和 `Last-Event-ID` 续传。
+
+### 13.1 事件与连接
+
+```java
+SseClientJava sse = client.sseClient("https://api.example.com/events")
+    .maxRetries(3)
+    .retryInterval(3000L)
+    .heartbeatTimeout(30000L)
+    .onEvent(event -> {
+        // event 为 SseEvent，不再是裸 String
+        System.out.println(event.getData() + " / " + event.getEvent());
+        if (event.isDone()) {
+            System.out.println("流结束");
+        }
+    })
+    .onStateChange((oldState, newState) ->
+        System.out.println(oldState + " -> " + newState))
+    .onError((error, attempt) ->
+        System.out.println("第 " + attempt + " 次失败：" + error.getMessage()))
+    .onClosed(() -> System.out.println("已关闭"));
+
+sse.connect();
+
+// 结束时
+sse.cancel();
+sse.close();
+```
+
+行为：正常 EOF / `[DONE]` / 主动取消不重连；只有连接错误才重连，并自动携带 `Last-Event-ID`。
+
+### 13.2 配置
+
+| 方法 | 说明 |
+|------|------|
+| `maxRetries(int)` | 最大重连次数；-1 无限 |
+| `retryInterval(long)` | 首次重连间隔（毫秒） |
+| `maxRetryInterval(long)` | 重连间隔上限 |
+| `heartbeatTimeout(long)` | 心跳超时；0 关闭 |
+| `lastEventId(String)` | 初始 `Last-Event-ID` |
+| `onEvent(SseEventReceivedListener)` | 事件回调 |
+| `onStateChange(SseStateListener)` | 状态变更 |
+| `onError(SseErrorListener)` | 连接错误（异常 + 第几次） |
+| `onClosed(SseClosedListener)` | 关闭，恰好一次 |
+| `getState()` / `getLastEventIdValue()` | 当前状态 / 最近事件 ID |
+
+状态枚举：`SseState.IDLE / CONNECTING / CONNECTED / RECONNECTING / CLOSED / FAILED`。
+
+---
+
+## 14. WebSocket 会话 (WebSocketSessionJava)
+
+`WebSocketSessionJava` 是 `WebSocketSession` 的 Java 封装（H3-5），提供状态机、有界发送队列、指数退避重连和应用层心跳。
+
+### 14.1 连接与收发
+
+```java
+WebSocketSessionJava ws = client.webSocketSession("wss://example.com/socket")
+    .header("Authorization", "Bearer " + token)
+    .pingInterval(30000L)
+    .onOpen(webSocket -> System.out.println("已连接"))
+    .onMessage(text -> System.out.println("收到：" + text))
+    .onMessageBytes(bytes -> { })
+    .onClosing((code, reason) -> System.out.println("closing " + code))
+    .onClosed((code, reason) -> System.out.println("closed " + code))
+    .onFailure((error, response) -> error.printStackTrace())
+    .onStateChange((oldState, newState) ->
+        System.out.println(oldState + " -> " + newState));
+
+ws.connect();
+
+boolean queued = ws.send("hello");          // 队列满 / 已关闭返回 false
+ws.send(ByteString.encodeUtf8("binary"));
+
+ws.close();                                  // 正常关闭，不重连
+ws.shutdown();                               // 立即释放资源，幂等
+```
+
+### 14.2 配置与状态
+
+| 方法 | 说明 |
+|------|------|
+| `header(String, String)` | 握手请求头 |
+| `maxRetries(int)` | 最大重连次数；-1 无限 |
+| `retryInterval(long)` / `maxRetryInterval(long)` | 退避起始 / 上限（毫秒） |
+| `pingInterval(long)` | 应用层文本心跳间隔；0 关闭 |
+| `queueCapacity(int)` | 发送队列容量，默认 1024 |
+| `onOpen` / `onMessage` / `onMessageBytes` | 连接与消息 |
+| `onClosing` / `onClosed` / `onFailure` | 关闭与失败 |
+| `onStateChange(WebSocketStateListener)` | 状态变更 |
+| `getState()` / `isConnected()` | 当前状态 / 是否已连接 |
+
+状态枚举：`WsState.IDLE / CONNECTING / CONNECTED / RECONNECTING / CLOSING / CLOSED / FAILED`。
+
+> 服务端正常关闭（1000/1001）不会重连；连接失败按 `retryInterval × 2^n` 退避。
+> 协议层 ping/pong 由 OkHttp 负责，可用 `HttpClientJava.builder().pingInterval(...)` 配置。
+
+---
+
+## 15. 上传进度
+
+Java 侧的上传进度仍使用 `ProgressListener`（H3-4 的 okio 实现）：
+
+```java
+// 整个请求体进度（JSON / 表单 / multipart）
+client.post("https://api.example.com/upload")
+    .json("{\"name\":\"panda\"}")
+    .uploadProgress(new ProgressListener() {
+        @Override
+        public void onProgress(long current, long total, boolean done) {
+            System.out.println(current + " / " + total);
+        }
+    })
+    .execute();
+
+// 单个文件进度
+client.post("https://api.example.com/upload")
+    .file("file", file, new ProgressListener() {
+        @Override
+        public void onProgress(long current, long total, boolean done) { }
+    })
+    .execute();
+```
+
+说明：
+
+- `uploadProgress` 包装整个请求体；设置后文件级监听不再重复回调；
+- `ProgressListener` 的 `onSpeed` / `onRemainingTime` 有默认实现，可只实现 `onProgress`；
+- 上传 `bytes(...)` 生成的 multipart 类型为 `multipart/form-data`（已修复 `multipart/mixed`）。

@@ -89,11 +89,11 @@
   - [11.7 状态码过滤](#117-状态码过滤)
   - [11.8 自定义日志回调](#118-自定义日志回调)
   - [11.9 完整示例](#119-完整示例)
-- [12. 请求管理 RequestManager](#12-请求管理-requestmanager)
-  - [12.1 创建与生命周期绑定](#121-创建与生命周期绑定)
-  - [12.2 标记与取消请求](#122-标记与取消请求)
-  - [12.3 暂停与恢复](#123-暂停与恢复)
-  - [12.4 查询队列](#124-查询队列)
+- [12. 请求取消与生命周期](#12-请求取消与生命周期)
+  - [12.1 取消单个请求](#121-取消单个请求)
+  - [12.2 绑定生命周期](#122-绑定生命周期)
+  - [12.3 取消回调 onCancel](#123-取消回调-oncancel)
+  - [12.4 关闭客户端](#124-关闭客户端)
   - [12.5 完整示例](#125-完整示例)
 - [13. 工具方法 HttpUtils](#13-工具方法-httputils)
   - [13.1 formatFileSize](#131-formatfilesize)
@@ -107,6 +107,23 @@
   - [14.1 HttpCallback](#141-httpcallback)
   - [14.2 ProgressListener](#142-progresslistener)
   - [14.3 回调执行顺序](#143-回调执行顺序)
+- [15. 独立下载任务 DownloadTask](#15-独立下载任务-downloadtask)
+  - [15.1 快速开始](#151-快速开始)
+  - [15.2 断点续传与多连接](#152-断点续传与多连接)
+  - [15.3 限速、校验与状态](#153-限速校验与状态)
+  - [15.4 DownloadConfig 参数](#154-downloadconfig-参数)
+- [16. SSE 客户端 SseClient](#16-sse-客户端-sseclient)
+  - [16.1 事件模型与解析](#161-事件模型与解析)
+  - [16.2 连接、心跳与重连](#162-连接心跳与重连)
+  - [16.3 SseConfig 参数](#163-sseconfig-参数)
+- [17. WebSocket 会话 WebSocketSession](#17-websocket-会话-websocketsession)
+  - [17.1 连接与收发](#171-连接与收发)
+  - [17.2 状态机与重连](#172-状态机与重连)
+  - [17.3 WebSocketConfig 参数](#173-websocketconfig-参数)
+- [18. 上传进度](#18-上传进度)
+  - [18.1 ProgressRequestBody](#181-progressrequestbody)
+  - [18.2 SegmentedRequestBody](#182-segmentedrequestbody)
+  - [18.3 PostRequest 全局上传进度](#183-postrequest-全局上传进度)
 
 ---
 
@@ -118,7 +135,16 @@ import cn.panda.utils.library.HttpUtils.request.*
 import cn.panda.utils.library.HttpUtils.response.*
 import cn.panda.utils.library.HttpUtils.utils.HttpUtils
 import cn.panda.utils.library.HttpUtils.interceptor.LogCat
-import cn.panda.utils.library.HttpUtils.manager.RequestManager
+import cn.panda.utils.library.HttpUtils.download.DownloadConfig
+import cn.panda.utils.library.HttpUtils.download.DownloadState
+import cn.panda.utils.library.HttpUtils.download.DownloadTask
+import cn.panda.utils.library.HttpUtils.sse.SseConfig
+import cn.panda.utils.library.HttpUtils.sse.SseEvent
+import cn.panda.utils.library.HttpUtils.sse.SseState
+import cn.panda.utils.library.HttpUtils.upload.ProgressRequestBody
+import cn.panda.utils.library.HttpUtils.upload.SegmentedRequestBody
+import cn.panda.utils.library.HttpUtils.websocket.WebSocketConfig
+import cn.panda.utils.library.HttpUtils.websocket.WsState
 ```
 
 ---
@@ -578,7 +604,7 @@ client.get(url).queries(mapOf(
 
 ### 3.3 Tag 标签
 
-用于后续通过 `RequestManager` 取消请求：
+标签会随请求带到 OkHttp `Call`，可用于在拦截器中识别 / 分组请求：
 
 ```kotlin
 client.get(url).tag("user_api")
@@ -692,7 +718,7 @@ client.get(url).closeConnection(true)
 
 | 项目 | 说明 |
 |------|------|
-| 功能 | 为当前请求设置标签。标签可用于通过 `RequestManager` 取消请求、在拦截器中识别请求 |
+| 功能 | 为当前请求设置标签。标签会被带到 OkHttp 的 `Call` 上，可在拦截器 / 日志中识别请求；单个请求自身的取消用 `cancel()` |
 | 参数 | `tag: Any` — 任意对象，通常用字符串（如 `"user_api"`）或 Class 对象（如 `MyActivity::class`） |
 | 返回值 | `T` — 当前请求实例，用于链式调用 |
 | 使用场景 | 批量取消、请求分组、请求标识 |
@@ -1883,7 +1909,7 @@ fun leaveRoom(ws: WebSocketRequest) {
 
 | 项目 | 说明 |
 |------|------|
-| 功能 | 设置标签，用于 `RequestManager` 取消 |
+| 功能 | 设置标签，随请求带到 OkHttp `Call`，用于拦截器识别 |
 | 参数 | `tag: Any` — 任意标签对象 |
 | 返回值 | `WebSocketRequest` — 当前实例，用于链式调用 |
 
@@ -2150,88 +2176,118 @@ val client = HttpClient.create {
 
 ---
 
-## 12. 请求管理 RequestManager
+## 12. 请求取消与生命周期
 
-### 12.1 创建与生命周期绑定
+> `RequestManager` 已在 H2-5 移除。原「统一管理 + 暂停/恢复」的职责，现在由**请求自身 + 生命周期扩展**承担，二者可组合使用。
+
+### 12.1 取消单个请求
 
 ```kotlin
-val manager = RequestManager()
+val request = client.get("https://api.example.com/data")
+    .onSuccess { code, body -> handle(body) }
+    .onCancel {
+        // 取消成功（默认不会进入 onFailure）
+        hideLoading()
+    }
+    .onComplete { hideLoading() }
 
-// Android: 绑定到 Activity/Fragment 生命周期
-// 在 ON_DESTROY 时自动取消所有请求
-manager.bindToLifecycle(lifecycle)
+request.execute()
+
+// 在任意时机取消
+request.cancel()
 ```
 
-### 12.2 标记与取消请求
+在回调内部也可以取消：
 
 ```kotlin
-// 执行请求时设置 tag
-client.get("https://api.example.com/data")
-    .tag("user_list")
+client.get(url)
+    .onSuccess { code, body, ctx ->   // 三参重载，拿到 CallbackContext
+        if (body.isBlank()) ctx.cancel()
+    }
     .execute()
-
-// 取消指定 tag 的请求
-manager.cancel("user_list")
-
-// 取消所有请求
-manager.cancelAll()
 ```
 
-### 12.3 暂停与恢复
+### 12.2 绑定生命周期
 
 ```kotlin
-// 暂停所有请求（标记为暂停，后续请求也会被阻止）
-manager.pause()
+class MyActivity : AppCompatActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
 
-// 恢复执行
-manager.resume()
+        client.get("https://api.example.com/users")
+            .bindToLifecycle(this) // Activity / Fragment 均可（LifecycleOwner）
+            .onSuccess { code, body -> updateUI(body) }
+            .execute()
+    }
+}
 ```
 
-### 12.4 查询队列
+`bindToLifecycle` 会在 `ON_DESTROY` 时自动 `cancel()`，等价于：
 
 ```kotlin
-val active = manager.activeCount()  // 正在执行的请求数
-val queued = manager.queuedCount()  // 等待中的请求数
-println("Active: $active, Queued: $queued")
+lifecycle.addObserver(LifecycleEventObserver { _, event ->
+    if (event == Lifecycle.Event.ON_DESTROY) request.cancel()
+})
 ```
+
+### 12.3 取消回调 onCancel
+
+- 默认：取消只触发 `onCancel`，**不会**进入 `onFailure` / `onSuccess`。
+- 需要「取消也当失败处理」时：
+
+```kotlin
+client.get(url)
+    .cancelAsFailure()      // 取消时额外触发一次 onFailure
+    .onCancel { /* 仍会触发 */ }
+    .onFailure { code, error -> /* code 为 -1，error 含「取消」 */ }
+    .execute()
+```
+
+- `onComplete` 无论成功、失败、取消都恰好触发一次。
+- 回调被串行排队执行（D11），在回调里调用 `ctx.success/failure/cancel/complete` 不会递归。
+
+### 12.4 关闭客户端
+
+```kotlin
+// 取消所有在途请求 + 关闭连接池（优雅关闭）
+client.shutdown()
+
+// 立即中断线程池
+client.shutdown(graceful = false)
+```
+
+关闭后不要再复用该 `HttpClient` 实例。
 
 ### 12.5 完整示例
 
 ```kotlin
 class MyActivity : AppCompatActivity() {
-    private val requestManager = RequestManager()
+    private lateinit var current: GetRequest
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // 绑定生命周期，Activity 销毁时自动取消所有请求
-        requestManager.bindToLifecycle(lifecycle)
-    }
-
-    fun loadData() {
-        client.get("https://api.example.com/users")
-            .tag("load_users")
-            .onSuccess { code, body -> updateUI(body) }
-            .execute()
-    }
-
-    fun refreshAll() {
-        // 取消上次请求
-        requestManager.cancel("load_users")
-        // 重新加载
         loadData()
     }
 
-    override fun onPause() {
-        super.onPause()
-        requestManager.pause() // 暂停请求
+    fun loadData() {
+        current = client.get("https://api.example.com/users")
+            .bindToLifecycle(this)
+            .onStart { showLoading() }
+            .onSuccess { code, body -> updateUI(body) }
+            .onFailure { code, error -> showError(error) }
+            .onCancel { /* 页面销毁导致取消，无需提示 */ }
+            .onComplete { hideLoading() }
+        current.execute()
     }
 
-    override fun onResume() {
-        super.onResume()
-        requestManager.resume() // 恢复请求
+    fun refresh() {
+        current.cancel()
+        loadData()
     }
 }
 ```
+
+> 如果需要「按 tag 批量取消」，可以把请求对象集中保存（例如 `MutableList<RequestBuilder<*>>`），在生命周期结束时逐个 `cancel()`；`tag(...)` 仍然会带到 OkHttp `Call` 上，供拦截器识别。
 
 ---
 
@@ -2545,6 +2601,308 @@ client.get(url)
 
 注意：
 - `onSuccess` 和 `onFailure` 互斥，只会触发其中一个
+- `onCancel` 独立于成功/失败；除非调用 `cancelAsFailure()`
 - `onComplete` 紧随其后，保证执行
-- 所有回调在 `BaseRequestBuilder` 的共享线程池中异步执行
+- 回调默认在 OkHttp 后台线程执行；可用 `callbackExecutor(...)` 切换，例如 `callbackExecutor(ContextCompat.getMainExecutor(context))` 切到主线程
 - 不要在回调中直接更新 UI（需要 `runOnUiThread` 或 `Handler.post`）
+
+---
+
+## 15. 独立下载任务 DownloadTask
+
+`DownloadTask`（H3-1）是比 `DownloadRequest` 更「可排队、可重试、可观察」的下载单元：
+配置在创建时固定，状态可随时查询，断点续传元数据落盘。
+
+### 15.1 快速开始
+
+```kotlin
+val task = client.downloadTask(
+    "https://example.com/app.apk",
+    File(context.getExternalFilesDir(null), "app.apk")
+)
+    .onProgress { downloaded, total, done ->
+        val percent = if (total > 0) downloaded * 100 / total else 0
+        runOnUiThread { progressBar.progress = percent.toInt() }
+    }
+    .onStateChange { old, new -> println("$old -> $new") }
+    .onFinished { state, error ->
+        if (state == DownloadState.COMPLETED) install() else showError(error)
+    }
+    .start()   // 异步；同步用 execute()
+
+// 随时查询
+println(task.state)        // DownloadState
+println(task.downloadedSize)
+println(task.totalSize)
+```
+
+`onFinished` 在完成 / 失败 / 取消时都会触发一次；`execute()` 返回 `Boolean` 表示是否完成。
+
+### 15.2 断点续传与多连接
+
+```kotlin
+val config = DownloadConfig(
+    threadCount = 4,   // 默认 1（单连接）；>1 才走分片
+    resume = true,     // 开启续传：已有文件作为起点，元数据写到 *.downloadmeta
+    overwrite = false  // resume=true 时优先续传，不会先删文件
+)
+
+client.downloadTask(url, target, config).execute()
+```
+
+语义要点：
+
+- `resume = true` 且目标文件已存在时，会发 `Range: bytes=<已有长度>-`；
+- **服务器必须返回 `206`**；如果忽略 Range 返回 `200`，任务失败且**保留原文件**；
+- 分片下载会校验 `Content-Range` 起点与分片长度，合并前 `setLength(0)`；
+- 只有本任务真正写过目标文件时才清理失败产物，不会误删用户原有文件；
+- 元数据文件默认是 `目标文件名 + ".downloadmeta"`，可用 `task.metadataFile()` 查看；
+- 完成 / MD5 校验通过后会删除分片与元数据。
+
+### 15.3 限速、校验与状态
+
+```kotlin
+val task = client.downloadTask(
+    url,
+    target,
+    DownloadConfig(
+        speedLimitBytesPerSecond = 2L * 1024 * 1024, // 2 MB/s 平滑限速
+        expectedFileSize = 100L * 1024 * 1024,
+        expectedMd5 = "d41d8cd98f00b204e9800998ecf8427e"
+    )
+)
+
+// 速度 / 剩余时间
+task.progress(object : ProgressListener {
+    override fun onProgress(current: Long, total: Long, done: Boolean) { }
+    override fun onSpeed(bytesPerSecond: Long) { }
+    override fun onRemainingTime(remainingSeconds: Long) { }
+})
+
+task.start()
+task.await(10, TimeUnit.MINUTES) // 等待终态
+task.cancel()                    // 取消；终态后为 no-op
+task.shutdown()                  // 释放线程资源
+```
+
+状态机：`IDLE → RUNNING → COMPLETED / FAILED / CANCELED`，`state.isTerminal` 可判断终态。
+
+### 15.4 DownloadConfig 参数
+
+| 参数 | 默认值 | 说明 |
+|------|--------|------|
+| `threadCount` | `1` | 连接数；`1` 为单连接，`>1` 时先探测总大小再分片 |
+| `resume` | `false` | 断点续传（依赖 `206` + `Content-Range`） |
+| `overwrite` | `false` | 目标已存在时覆盖；`resume=true` 时续传优先 |
+| `speedLimitBytesPerSecond` | `0` | 限速（字节/秒），`0` 不限速 |
+| `expectedFileSize` | `-1` | 期望大小，`>0` 时校验 |
+| `expectedMd5` | `null` | 期望 MD5（大小写不敏感） |
+| `bufferSize` | `8192` | 读写缓冲 |
+| `progressThrottleMs` | `100` | 进度回调节流 |
+| `timeoutMinutes` | `10` | `await()` 默认超时 |
+
+---
+
+## 16. SSE 客户端 SseClient
+
+`SseClient`（H3-2）按 WHATWG 规范解析事件，并负责心跳与断线重连。
+
+### 16.1 事件模型与解析
+
+```kotlin
+val event: SseEvent = ...
+event.data          // 多行 data 用 "\n" 连接
+event.event         // event: 字段，默认 "message"
+event.id            // id: 字段（用于 Last-Event-ID）
+event.retryMillis   // retry: 字段
+event.isDone()      // 是否为 OpenAI 风格的 [DONE]
+```
+
+单独使用解析器（适合非流式文本 / 测试）：
+
+```kotlin
+val events = SseParser.parseAll(
+    """
+    id: 1
+    event: greeting
+    data: hello
+    data: world
+
+    data: second
+
+    """.trimIndent()
+)
+```
+
+解析规则：空行分发、`:` 开头为注释/心跳、没有 `data` 的块不产生事件、流结束时会分发最后一条未以空行结尾的事件。
+
+### 16.2 连接、心跳与重连
+
+```kotlin
+val sse = client.sseClient(
+    "https://example.com/events",
+    SseConfig(
+        maxRetries = 3,
+        retryIntervalMs = 3000L,
+        heartbeatTimeoutMs = 30_000L,
+        lastEventId = null
+    )
+)
+    .onEvent { event ->
+        if (!event.isDone()) handle(event.data)
+    }
+    .onStateChange { old, new -> println("$old -> $new") }
+    .onError { error, attempt -> log("第 $attempt 次连接失败：${error.message}") }
+    .onClosed { /* 正常结束 / 失败 / 取消，恰好一次 */ }
+    .connect()
+
+// 结束时
+sse.cancel()
+sse.close() // cancel + 回收内部执行器
+```
+
+行为约定：
+
+- **只有连接错误才重连**；正常 EOF、收到 `[DONE]`、主动 `cancel()` 都不重连；
+- 重连自动携带 `Last-Event-ID`（最近一次收到的事件 id）；
+- 服务端 `retry:` 会覆盖下一次重连间隔（不超过 `maxRetryIntervalMs`）；
+- `heartbeatTimeoutMs > 0` 时，超过该时间没有收到任何数据会主动断开并按连接错误重连；
+- 回调异常被隔离，不会打断事件流；`onClosed` 恰好一次。
+
+### 16.3 SseConfig 参数
+
+| 参数 | 默认值 | 说明 |
+|------|--------|------|
+| `maxRetries` | `3` | 最大重连次数；`-1` 无限 |
+| `retryIntervalMs` | `3000` | 首次重连间隔 |
+| `maxRetryIntervalMs` | `60000` | 重连间隔上限 |
+| `heartbeatTimeoutMs` | `0` | 心跳超时；`0` 关闭 |
+| `lastEventId` | `null` | 初始 `Last-Event-ID` |
+| `executor` | `null` | 自定义执行器；`null` 时内部自建并回收 |
+
+---
+
+## 17. WebSocket 会话 WebSocketSession
+
+`WebSocketSession`（H3-3）补上了状态机、有界发送队列、指数退避重连和应用层心跳。
+
+### 17.1 连接与收发
+
+```kotlin
+val ws = client.webSocketSession(
+    "wss://example.com/socket",
+    WebSocketConfig(pingIntervalMs = 30_000L)
+)
+    .header("Authorization", "Bearer $token")
+    .onOpen { webSocket ->
+        println("已连接")
+    }
+    .onMessage { text -> handleText(text) }
+    .onMessageBytes { bytes -> handleBinary(bytes) }
+    .onClosing { code, reason -> println("closing $code $reason") }
+    .onClosed { code, reason -> println("closed $code $reason") }
+    .onFailure { error, response -> log(error.message) }
+    .onStateChange { old, new -> println("$old -> $new") }
+    .connect()
+
+// 发送：未连接时进入有界队列，队列满返回 false
+if (!ws.send("hello")) {
+    // 队列已满或已关闭
+}
+
+ws.send(ByteString.of(1, 2, 3))
+
+ws.close()     // 正常关闭（不重连）
+ws.cancel()    // 等价于 close(1000, "Cancelled")
+ws.shutdown()  // 立即释放资源，幂等
+```
+
+> `send` 只是入队，真正的写入由内部发送线程完成；不要在 `onOpen` 之前假设消息已经到达。
+
+### 17.2 状态机与重连
+
+状态：`IDLE → CONNECTING → CONNECTED → CLOSING → CLOSED / FAILED`，重连期间会进入 `RECONNECTING`。
+
+- 连接失败 / 异常断线：按 `retryIntervalMs × 2^n` 退避重连，直到 `maxRetries`；
+- 服务端正常关闭（`1000` / `1001`）：**不重连**；
+- 本地 `close()` / `cancel()` / `shutdown()`：不重连；
+- `queueCapacity` 限制离线消息数量，避免无限堆积；
+- `shutdown()` 幂等，回收发送线程、调度线程与连接执行器。
+
+### 17.3 WebSocketConfig 参数
+
+| 参数 | 默认值 | 说明 |
+|------|--------|------|
+| `maxRetries` | `-1` | 最大重连次数；`-1` 无限 |
+| `retryIntervalMs` | `2000` | 首次重连间隔 |
+| `maxRetryIntervalMs` | `30000` | 重连间隔上限 |
+| `pingIntervalMs` | `0` | 应用层文本心跳间隔；`0` 关闭 |
+| `pingPayload` | `"ping"` | 心跳帧内容 |
+| `queueCapacity` | `1024` | 发送队列容量 |
+| `executor` | `null` | 自定义连接执行器 |
+
+> 协议层 ping/pong 由 OkHttp 负责，可在 `HttpClient.Builder.pingInterval(...)` 中配置。
+
+---
+
+## 18. 上传进度
+
+### 18.1 ProgressRequestBody
+
+`ProgressRequestBody`（H3-4）可以包装**任意** `RequestBody`，在 okio `Sink` 层统计字节，覆盖 `writeUtf8` / `writeAll` 等所有写入方式：
+
+```kotlin
+val body = ProgressRequestBody(
+    originalBody,
+    ProgressListener.create { current, total, done ->
+        // current / total 为字节数，total 未知时为 -1
+    }
+)
+
+client.post(url).multipart(
+    MultipartBody.Builder()
+        .setType(MultipartBody.FORM)
+        .addFormDataPart("file", "a.bin", body)
+        .build()
+).execute()
+```
+
+特性：
+
+- 进度回调节流（默认 100ms），并回调速度 / 剩余时间；
+- `cancel()` 后下一次写块抛 `IOException`，OkHttp 会把请求标记为失败；
+- 完成回调恰好一次；用户回调异常不影响上传。
+
+### 18.2 SegmentedRequestBody
+
+适合大文件：按固定段读取，避免一次性大缓冲，每段可检查取消。
+
+```kotlin
+val body = SegmentedRequestBody(
+    file = File("/path/big.zip"),
+    mediaType = "application/zip".toMediaType(),
+    listener = ProgressListener.create { current, total, done -> },
+    segmentSize = 1024 * 1024
+)
+```
+
+### 18.3 PostRequest 全局上传进度
+
+```kotlin
+// 整个请求体（JSON / 表单 / multipart）统一进度
+client.post(url)
+    .json("""{"name":"panda"}""")
+    .uploadProgress(ProgressListener.create { current, total, done -> })
+    .execute()
+
+// 单个文件进度
+client.post(url)
+    .fileWithProgress("file", file, ProgressListener.create { current, total, done -> })
+    .execute()
+```
+
+约定：
+
+- `uploadProgress` 包装整个请求体；此时文件级 listener 不再重复回调；
+- 未设置全局监听时，`fileWithProgress` 的 listener 才生效；
+- `bytes(...)` 生成的 multipart 使用 `multipart/form-data`（修复了旧版 `multipart/mixed`）。

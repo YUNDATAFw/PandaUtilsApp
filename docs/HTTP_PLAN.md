@@ -1,8 +1,8 @@
 # HttpUtils（OkHttp 封装）完善与修复规划
 
-> **文档版本**：v1.1  
+> **文档版本**：v1.2  
 > **创建日期**：2026-10-30  
-> **最近更新**：2026-10-30（补充 Java 支持方案 §5、J1–J7 规范、Java 契约测试任务）  
+> **最近更新**：2026-10-31（H0–H3 已完成，H4 进行中）  
 > **负责模块**：`app/pandaLibrary/src/main/java/cn/panda/utils/library/HttpUtils/`  
 > **目标**：在不破坏现有公开 API 的前提下，修复请求生命周期、下载、SSE、WebSocket、日志等确定性缺陷，补齐 Cookie / 响应模型 / 请求级超时等关键能力，并建立可回归的 Kotlin + Java 双语言测试体系。  
 > **非目标**：不引入 Retrofit / 协程网络框架，不做 HTTP/3，不重写 Registry 模块。
@@ -210,7 +210,7 @@ http.post("https://api.example.com/upload")
 
 ## 6. 阶段任务
 
-### Phase H0：测试地基（1 天，不改产品代码）
+### Phase H0：测试地基（✅ 已完成）
 
 | ID | 任务 | 文件 | 验收标准 |
 |------|------|------|----------|
@@ -219,7 +219,7 @@ http.post("https://api.example.com/upload")
 | H0-3 | 把已知缺陷登记为 `@Ignore` 用例清单 | 同上 | 与 §7 的 P0/P1 一一对应 |
 | H0-4 | **Java 契约测试基座**：`*Java` 类全量调用 + MockWebServer 端到端，编译即验证签名 | `src/test/java/.../HttpJavaApiTest.java`、`HttpJavaParityTest.java` | Java 用例随 `:app:pandaLibrary:test` 一起编译并通过 |
 
-### Phase H1：P0 止血（2.5 天，不加新能力）
+### Phase H1：P0 止血（✅ 已完成）
 
 | ID | 任务 | 主要文件 | 验收标准 |
 |------|------|----------|----------|
@@ -231,7 +231,7 @@ http.post("https://api.example.com/upload")
 | H1-6 | **小项批量**：`closeConnection` 生效或删除；`asSse()` 转发 headers/query/tag；`stream()` 的 `isLast` 改为 EOF；流式路径关闭 response | `request/GetRequest.kt`、`RequestBuilder.kt` | `get().header("A","1").asSse()` 服务端收到 `A: 1` |
 | H1-7 | **Java 层同步（止血部分）**：`asSse` 配置转发；`HttpCallback.create` / `ProgressListener.create` 加 `@JvmStatic` + `@JvmOverloads`；按 J1 补零参重载 | `java/HttpClientJava.kt`、`response/*.kt`、`request/*.kt` | H0-4 契约测试全绿；Java 调用不再出现 `Companion` / `$default` |
 
-### Phase H2：API 能力补齐（2.5 天）
+### Phase H2：API 能力补齐（✅ 已完成）
 
 | ID | 任务 | 验收标准 |
 |------|------|----------|
@@ -242,7 +242,7 @@ http.post("https://api.example.com/upload")
 | H2-5 | 取消与标签收敛：`tag` 贯穿 `Call`；删除 `RequestManager` | 按 tag 取消生效；公开 API 不再出现 `Lifecycle` |
 | H2-6 | **Java 侧同步新能力**：`onResponse` / `onCancel` / `cancelAsFailure` / `successCodes` / `cookieJar` / `HttpResponse` 包装 + `ResponseListener` / `CancelListener` | `HttpJavaApiTest` 覆盖全部新 API；`HttpJavaParityTest` 无缺失 |
 
-### Phase H3：流式模块重写（3 天）
+### Phase H3：流式模块重写（✅ 已完成）
 
 | ID | 任务 | 验收标准 |
 |------|------|----------|
@@ -252,7 +252,7 @@ http.post("https://api.example.com/upload")
 | H3-4 | 上传进度：okio 分段 + 节流 + 可取消；修 `bytes()` 的 `multipart/mixed` | 100MB 上传内存 < 2MB |
 | H3-5 | **流式模块 Java 侧**：`DownloadRequestJava` 零参重载、`SseRequestJava` 事件对象、`WebSocketRequestJava` 状态/队列同步 | 三个模块的 Java 契约测试全绿 |
 
-### Phase H4：收尾（2 天）
+### Phase H4：收尾（进行中）
 
 | ID | 任务 |
 |------|------|
@@ -348,8 +348,8 @@ http.post("https://api.example.com/upload")
 
 | 里程碑 | 内容 |
 |--------|------|
-| **M1** | H0 完成：Kotlin + Java 测试地基与现状快照 |
-| **M2** | H1 完成：7 个 P0 全部关闭，双跑全绿，Java 契约测试通过 |
-| **M3** | H2 完成：响应模型 / Cookie / 请求级超时 / JSON 可用，Java 侧同步 |
-| **M4** | H3 完成：下载 / SSE / WebSocket 可上生产，Java 侧同步 |
+| **M1** | ✅ H0 完成：Kotlin + Java 测试地基与现状快照 |
+| **M2** | ✅ H1 完成：7 个 P0 全部关闭，双跑全绿，Java 契约测试通过 |
+| **M3** | ✅ H2 完成：响应模型 / Cookie / 请求级超时 / JSON 可用，Java 侧同步 |
+| **M4** | ✅ H3 完成：下载 / SSE / WebSocket 可上生产，Java 侧同步 |
 | **M5** | H4 完成：Java 对等测试 100%、文档更新、性能冒烟通过 |

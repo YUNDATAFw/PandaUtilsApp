@@ -2,10 +2,10 @@ package cn.panda.utils.library.HttpUtils.request
 
 import cn.panda.utils.library.HttpUtils.json.JsonCodec
 import cn.panda.utils.library.HttpUtils.response.ProgressListener
+import cn.panda.utils.library.HttpUtils.upload.ProgressRequestBody
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
-import okio.BufferedSink
 import org.json.JSONObject
 import java.io.File
 
@@ -139,7 +139,7 @@ class PostRequestImpl(
         queries.forEach { (k, v) -> urlBuilder.addQueryParameter(k, v) }
 
         // 构建请求体（优先级：multipart > 文件 > JSON > 表单）
-        val requestBody: RequestBody = when {
+        val rawBody: RequestBody = when {
             multipartBody != null -> multipartBody!!
             multipartBuilder != null -> multipartBuilder!!.build()
             files.isNotEmpty() -> buildMultipartBody()
@@ -149,6 +149,13 @@ class PostRequestImpl(
             }
             formFields.isNotEmpty() -> buildFormBody()
             else -> throw IllegalArgumentException("No request body for POST")
+        }
+
+        // H3-4：全局上传进度包装整个请求体（文件级监听优先，二者不会叠加）
+        val requestBody: RequestBody = if (uploadProgressListener != null && rawBody !is ProgressRequestBody) {
+            ProgressRequestBody(rawBody, uploadProgressListener!!)
+        } else {
+            rawBody
         }
 
         // 构建最终请求
@@ -175,10 +182,12 @@ class PostRequestImpl(
         files.forEach { part ->
             // 使用最新 MediaType 扩展函数
             val mediaType = part.mediaType ?: "application/octet-stream".toMediaType()
-            val fileBody = if (part.listener != null || uploadProgressListener != null) {
-                ProgressRequestBody(part.file, mediaType, part.listener ?: uploadProgressListener!!)
+            val rawBody = RequestBody.create(mediaType, part.file)
+            // H3-4：文件级进度只在没有全局监听时生效，避免重复回调
+            val fileBody = if (uploadProgressListener == null && part.listener != null) {
+                ProgressRequestBody(rawBody, part.listener)
             } else {
-                RequestBody.create(mediaType, part.file)
+                rawBody
             }
             val fileName = part.filename ?: part.file.name
             builder.addFormDataPart(part.name, fileName, fileBody)
@@ -193,46 +202,7 @@ class PostRequestImpl(
             .also { multipartBuilder = it }
     }
 
-    // 进度监听请求体（内部类）
-    private class ProgressRequestBody(
-        private val file: File,
-        private val mediaType: MediaType,
-        private val listener: ProgressListener
-    ) : RequestBody() {
-        override fun contentType(): MediaType = mediaType
-        override fun contentLength(): Long = file.length()
-
-        override fun writeTo(sink: BufferedSink) {
-            val buffer = ByteArray(8192)
-            val inputStream = file.inputStream()
-            var uploaded = 0L
-            var bytesRead: Int
-
-            val startTime = System.currentTimeMillis()
-            var lastSpeedUpdate = startTime
-
-            while (inputStream.read(buffer).also { bytesRead = it } != -1) {
-                uploaded += bytesRead
-                sink.write(buffer, 0, bytesRead)
-
-                // 进度回调
-                listener.onProgress(uploaded, contentLength(), uploaded == contentLength())
-
-                // 速度计算
-                val currentTime = System.currentTimeMillis()
-                if (currentTime - lastSpeedUpdate >= 1000) {
-                    val speed = uploaded / ((currentTime - startTime) / 1000.0)
-                    listener.onSpeed(speed.toLong())
-                    val remaining = if (speed > 0) (contentLength() - uploaded) / speed else 0
-                    listener.onRemainingTime(remaining.toLong())
-                    lastSpeedUpdate = currentTime
-                }
-            }
-            inputStream.close()
-        }
-    }
-
-    // MultipartBuilder 实现类
+    // 进度监听请求体：由 upload/ProgressRequestBody 统一实现（H3-4）
     class MultipartBuilderImpl : MultipartBuilder {
         private val builder = MultipartBody.Builder().setType(MultipartBody.FORM)
 
@@ -246,8 +216,8 @@ class PostRequestImpl(
         }
 
         override fun fileWithProgress(name: String, filename: String, file: File, listener: ProgressListener) {
-            val body = ProgressRequestBody(file, "application/octet-stream".toMediaType(), listener)
-            builder.addFormDataPart(name, filename, body)
+            val rawBody = RequestBody.create("application/octet-stream".toMediaType(), file)
+            builder.addFormDataPart(name, filename, ProgressRequestBody(rawBody, listener))
         }
 
         override fun bytes(name: String, filename: String, bytes: ByteArray, mediaType: MediaType?) {
