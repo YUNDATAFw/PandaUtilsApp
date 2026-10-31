@@ -71,10 +71,14 @@
   - [11.1 HTTP 回调监听器](#111-http-回调监听器)
     - [StartListener](#startlistener)
     - [SuccessListener](#successlistener)
+    - [SuccessWithContextListener](#successwithcontextlistener)
     - [FailureListener](#failurelistener)
+    - [FailureWithContextListener](#failurewithcontextlistener)
     - [CompleteListener](#completelistener)
+    - [CancelListener](#cancellistener)
     - [DataChunkListener](#datachunklistener)
     - [HttpCallback](#httpcallback)
+    - [CallbackContext](#callbackcontext)
   - [11.2 进度监听器](#112-进度监听器)
     - [ProgressListener](#progresslistener)
   - [11.3 SSE 监听器](#113-sse-监听器)
@@ -195,7 +199,7 @@ HttpClientJava client = HttpClientJava.builder()
 
 **`Builder certificatePinner(CertificatePinner pinner)`** — 设置证书锁定
 
-**`Builder trustAllCertificates()`** — 信任所有证书（仅限开发调试）
+**`Builder trustAllCertificates()`** — 信任所有证书。**仅限开发调试 / 自签名测试服务器**；禁止在 release 构建中启用（会让 HTTPS 失去意义），建议用 `BuildConfig.DEBUG` 包裹。
 
 #### 缓存
 
@@ -395,6 +399,24 @@ client.get("https://api.example.com/users")
     .execute();
 ```
 
+需要 `CallbackContext`（在回调内转发 / 取消）时，用三参重载：
+
+```java
+client.get(url)
+    .onSuccess((code, body, context) -> {
+        if (body == null || body.isEmpty()) {
+            context.failure(-2, "empty body");   // 排队触发 onFailure，不会递归
+        }
+    })
+    .onFailure((code, error, context) -> {
+        if (code == 401) context.success(200, "{}"); // 也允许反向
+    })
+    .onComplete(() -> hideLoading())
+    .execute();
+```
+
+> 2 参、3 参、4 参（`FailureWithBodyListener`）按参数个数区分，不会歧义。
+
 ### 3.5 请求取消
 
 默认取消只触发 `onCancel`，不进入 `onFailure`：
@@ -444,7 +466,7 @@ client.get(url)
 
 **`GetRequestJava onStart(StartListener listener)`** — 请求开始前触发。`StartListener` 为 `() -> void`。
 
-**`GetRequestJava onSuccess(SuccessListener listener)`** — 请求成功（2xx/3xx）时触发。`SuccessListener` 为 `(int code, String body) -> void`。
+**`GetRequestJava onSuccess(SuccessListener listener)`** — 请求成功（默认 `200..299`，可用 `successCodes` / `successWhen` / `strictSuccess` 调整）时触发。`SuccessListener` 为 `(int code, String body) -> void`。
 
 **`GetRequestJava onFailure(FailureListener listener)`** — 请求失败时触发。`FailureListener` 为 `(int code, String error) -> void`。
 
@@ -1065,9 +1087,9 @@ public void downloadVideo(String url, String fileName) {
 
 **`DownloadRequestJava to(String path)`** — 通过字符串路径设置下载目标文件。返回自身。
 
-**`DownloadRequestJava resume(boolean enabled)`** — 设置是否启用断点续传（默认 true）。返回自身。需要服务端支持 `Range`。
+**`DownloadRequestJava resume(boolean enabled)`** — 设置是否启用断点续传（默认关闭；`resume()` 零参等价于 `resume(true)`）。需要服务端支持 `Range` 且必须返回 `206`。
 
-**`DownloadRequestJava multiThread(int threadCount)`** — 设置多线程下载的线程数。返回自身。建议 4-8。
+**`DownloadRequestJava multiThread(int threadCount)`** — 设置多线程下载的线程数（不调用时默认 1 个连接；`multiThread()` 零参使用 CPU 核心数）。建议 4-8。
 
 **`DownloadRequestJava progress(ProgressListener listener)`** — 设置下载进度监听器。返回自身。
 
@@ -1075,7 +1097,7 @@ public void downloadVideo(String url, String fileName) {
 
 **`DownloadRequestJava verifyMd5(String md5)`** — 设置期望的 MD5 值，下载完成后自动校验。返回自身。
 
-**`DownloadRequestJava overwrite(boolean overwrite)`** — 设置是否覆盖已存在文件（默认 true）。返回自身。
+**`DownloadRequestJava overwrite(boolean overwrite)`** — 设置是否覆盖已存在文件（默认不覆盖；`overwrite()` 零参等价于 `overwrite(true)`）。返回自身。
 
 ---
 
@@ -1335,7 +1357,7 @@ public void leaveRoom(WebSocketRequestJava ws) {
 
 | 项目 | 说明 |
 |------|------|
-| 功能 | HTTP 状态码为 2xx/3xx 时触发 |
+| 功能 | HTTP 状态码为 `200..299`（默认策略）时触发 |
 | 参数 | `code` — HTTP 状态码（如 200、201、302）；`body` — 完整响应体字符串 |
 | 返回值 | `void` |
 | 对应方法 | `.onSuccess((code, body) -> handleData(code, body))` |
@@ -1346,10 +1368,34 @@ public void leaveRoom(WebSocketRequestJava ws) {
 
 | 项目 | 说明 |
 |------|------|
-| 功能 | 网络异常、服务器错误、请求取消时触发 |
+| 功能 | 非 2xx、网络异常、服务器错误时触发；默认取消只走 `onCancel`（除非开启 `cancelAsFailure()`） |
 | 参数 | `code` — 状态码（请求未发出时为 0）；`error` — 错误描述 |
 | 返回值 | `void` |
 | 对应方法 | `.onFailure((code, error) -> handleError(error))` |
+
+#### `SuccessWithContextListener`
+
+`void onSuccess(int code, String body, CallbackContext context)` — 带上下文的成功回调（H4-1）。
+
+| 项目 | 说明 |
+|------|------|
+| 功能 | 成功回调，额外拿到 [`CallbackContext`](#callbackcontext)，可在回调内转发到失败 / 取消 |
+| 参数 | `code` — HTTP 状态码；`body` — 响应体；`context` — 回调上下文 |
+| 返回值 | `void` |
+| 对应方法 | `.onSuccess((code, body, ctx) -> ctx.failure(-2, "invalid"))` |
+
+#### `FailureWithContextListener`
+
+`void onFailure(int code, String error, CallbackContext context)` — 带上下文的失败回调（H4-1）。
+
+| 项目 | 说明 |
+|------|------|
+| 功能 | 失败回调，额外拿到 `CallbackContext`，可手动转发到成功 / 完成 |
+| 参数 | `code` — 状态码（请求未发出时为 0）；`error` — 错误描述；`context` — 回调上下文 |
+| 返回值 | `void` |
+| 对应方法 | `.onFailure((code, error, ctx) -> ctx.success(200, "{}"))` |
+
+> 需要错误响应体时用 4 参的 `FailureWithBodyListener (code, error, body, context)`。
 
 #### `CompleteListener`
 
@@ -1381,6 +1427,30 @@ public void leaveRoom(WebSocketRequestJava ws) {
 |------|------|
 | 功能 | 一个对象同时处理成功和失败，替代分别设置 `onSuccess` + `onFailure` |
 | 对应方法 | `.callback(new HttpCallback() { ... })` |
+
+#### `CancelListener`
+
+`void onCancel(CallbackContext context)` — 请求被取消时触发（H2-6）。
+
+| 项目 | 说明 |
+|------|------|
+| 功能 | 独立于成功 / 失败；默认取消**不会**进入 `onFailure` |
+| 参数 | `context` — 回调上下文，可 `context.failure(-1, "Canceled")` 手动转失败 |
+| 对应方法 | `.onCancel(ctx -> hideLoading())` |
+
+#### `CallbackContext`
+
+回调上下文（Kotlin / Java 通用），不是监听器，而是回调的第三个参数：
+
+| 方法 | 说明 |
+|------|------|
+| `success(int code, String body)` / `success(String body)` | 排队触发一次成功回调 |
+| `failure(int code, String error)` / `failure(int code, String error, String body)` | 排队触发一次失败回调 |
+| `complete()` | 结束本次请求的回调序列（`onComplete` 只再触发一次） |
+| `cancel()` | 取消本次请求（等价于 `request.cancel()`） |
+| `isCanceled()` | 是否已取消 |
+
+> 事件串行排队、非递归；单个请求最多 64 条，超过会丢弃并打 warning（防止 `onSuccess ↔ onFailure` 死循环）。
 
 ### 11.2 进度监听器
 

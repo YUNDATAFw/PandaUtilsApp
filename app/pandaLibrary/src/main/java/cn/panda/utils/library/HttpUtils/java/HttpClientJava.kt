@@ -439,9 +439,25 @@ class GetRequestJava(private val request: GetRequest) {
         return this
     }
 
+    /** H4-1：带上下文的成功回调（可在回调内转发 / 取消）。 */
+    fun onSuccess(listener: SuccessWithContextListener): GetRequestJava {
+        request.onSuccess { code, body, context ->
+            listener.onSuccess(code, body, context)
+        }
+        return this
+    }
+
     fun onFailure(listener: FailureListener): GetRequestJava {
         request.onFailure { code, error ->
             listener.onFailure(code, error)
+        }
+        return this
+    }
+
+    /** H4-1：带上下文的失败回调。 */
+    fun onFailure(listener: FailureWithContextListener): GetRequestJava {
+        request.onFailure { code, error, context ->
+            listener.onFailure(code, error, context)
         }
         return this
     }
@@ -625,9 +641,25 @@ class PostRequestJava(private val request: PostRequest) {
         return this
     }
 
+    /** H4-1：带上下文的成功回调（可在回调内转发 / 取消）。 */
+    fun onSuccess(listener: SuccessWithContextListener): PostRequestJava {
+        request.onSuccess { code, body, context ->
+            listener.onSuccess(code, body, context)
+        }
+        return this
+    }
+
     fun onFailure(listener: FailureListener): PostRequestJava {
         request.onFailure { code, error ->
             listener.onFailure(code, error)
+        }
+        return this
+    }
+
+    /** H4-1：带上下文的失败回调。 */
+    fun onFailure(listener: FailureWithContextListener): PostRequestJava {
+        request.onFailure { code, error, context ->
+            listener.onFailure(code, error, context)
         }
         return this
     }
@@ -772,9 +804,25 @@ class PutRequestJava(private val request: PutRequest) {
         return this
     }
 
+    /** H4-1：带上下文的成功回调（可在回调内转发 / 取消）。 */
+    fun onSuccess(listener: SuccessWithContextListener): PutRequestJava {
+        request.onSuccess { code, body, context ->
+            listener.onSuccess(code, body, context)
+        }
+        return this
+    }
+
     fun onFailure(listener: FailureListener): PutRequestJava {
         request.onFailure { code, error ->
             listener.onFailure(code, error)
+        }
+        return this
+    }
+
+    /** H4-1：带上下文的失败回调。 */
+    fun onFailure(listener: FailureWithContextListener): PutRequestJava {
+        request.onFailure { code, error, context ->
+            listener.onFailure(code, error, context)
         }
         return this
     }
@@ -909,9 +957,25 @@ class DeleteRequestJava(private val request: DeleteRequest) {
         return this
     }
 
+    /** H4-1：带上下文的成功回调（可在回调内转发 / 取消）。 */
+    fun onSuccess(listener: SuccessWithContextListener): DeleteRequestJava {
+        request.onSuccess { code, body, context ->
+            listener.onSuccess(code, body, context)
+        }
+        return this
+    }
+
     fun onFailure(listener: FailureListener): DeleteRequestJava {
         request.onFailure { code, error ->
             listener.onFailure(code, error)
+        }
+        return this
+    }
+
+    /** H4-1：带上下文的失败回调。 */
+    fun onFailure(listener: FailureWithContextListener): DeleteRequestJava {
+        request.onFailure { code, error, context ->
+            listener.onFailure(code, error, context)
         }
         return this
     }
@@ -1095,9 +1159,25 @@ class DownloadRequestJava(private val request: DownloadRequest) {
         return this
     }
 
+    /** H4-1：带上下文的成功回调（可在回调内转发 / 取消）。 */
+    fun onSuccess(listener: SuccessWithContextListener): DownloadRequestJava {
+        request.onSuccess { code, body, context ->
+            listener.onSuccess(code, body, context)
+        }
+        return this
+    }
+
     fun onFailure(listener: FailureListener): DownloadRequestJava {
         request.onFailure { code, error ->
             listener.onFailure(code, error)
+        }
+        return this
+    }
+
+    /** H4-1：带上下文的失败回调。 */
+    fun onFailure(listener: FailureWithContextListener): DownloadRequestJava {
+        request.onFailure { code, error, context ->
+            listener.onFailure(code, error, context)
         }
         return this
     }
@@ -1253,9 +1333,25 @@ class SseRequestJava(private val request: SseRequest) {
         return this
     }
 
+    /** H4-1：带上下文的成功回调（可在回调内转发 / 取消）。 */
+    fun onSuccess(listener: SuccessWithContextListener): SseRequestJava {
+        request.onSuccess { code, body, context ->
+            listener.onSuccess(code, body, context)
+        }
+        return this
+    }
+
     fun onFailure(listener: FailureListener): SseRequestJava {
         request.onFailure { code, error ->
             listener.onFailure(code, error)
+        }
+        return this
+    }
+
+    /** H4-1：带上下文的失败回调。 */
+    fun onFailure(listener: FailureWithContextListener): SseRequestJava {
+        request.onFailure { code, error, context ->
+            listener.onFailure(code, error, context)
         }
         return this
     }
@@ -1426,8 +1522,20 @@ class PatchRequestJava(private val request: PatchRequest) {
         return this
     }
 
+    /** H4-1：带上下文的成功回调（可在回调内转发 / 取消）。 */
+    fun onSuccess(listener: SuccessWithContextListener): PatchRequestJava {
+        request.onSuccess { code, body, context -> listener.onSuccess(code, body, context) }
+        return this
+    }
+
     fun onFailure(listener: FailureListener): PatchRequestJava {
         request.onFailure { code, error -> listener.onFailure(code, error) }
+        return this
+    }
+
+    /** H4-1：带上下文的失败回调。 */
+    fun onFailure(listener: FailureWithContextListener): PatchRequestJava {
+        request.onFailure { code, error, context -> listener.onFailure(code, error, context) }
         return this
     }
 
@@ -1548,8 +1656,20 @@ class HeadRequestJava(private val request: HeadRequest) {
         return this
     }
 
+    /** H4-1：带上下文的成功回调（可在回调内转发 / 取消）。 */
+    fun onSuccess(listener: SuccessWithContextListener): HeadRequestJava {
+        request.onSuccess { code, body, context -> listener.onSuccess(code, body, context) }
+        return this
+    }
+
     fun onFailure(listener: FailureListener): HeadRequestJava {
         request.onFailure { code, error -> listener.onFailure(code, error) }
+        return this
+    }
+
+    /** H4-1：带上下文的失败回调。 */
+    fun onFailure(listener: FailureWithContextListener): HeadRequestJava {
+        request.onFailure { code, error, context -> listener.onFailure(code, error, context) }
         return this
     }
 
@@ -1670,8 +1790,20 @@ class OptionsRequestJava(private val request: OptionsRequest) {
         return this
     }
 
+    /** H4-1：带上下文的成功回调（可在回调内转发 / 取消）。 */
+    fun onSuccess(listener: SuccessWithContextListener): OptionsRequestJava {
+        request.onSuccess { code, body, context -> listener.onSuccess(code, body, context) }
+        return this
+    }
+
     fun onFailure(listener: FailureListener): OptionsRequestJava {
         request.onFailure { code, error -> listener.onFailure(code, error) }
+        return this
+    }
+
+    /** H4-1：带上下文的失败回调。 */
+    fun onFailure(listener: FailureWithContextListener): OptionsRequestJava {
+        request.onFailure { code, error, context -> listener.onFailure(code, error, context) }
         return this
     }
 
@@ -1754,8 +1886,18 @@ interface SuccessListener {
     fun onSuccess(code: Int, body: String)
 }
 
+/** H4-1：带 [CallbackContext] 的成功回调（可在回调内转发 / 取消）。 */
+interface SuccessWithContextListener {
+    fun onSuccess(code: Int, body: String, context: CallbackContext)
+}
+
 interface FailureListener {
     fun onFailure(code: Int, error: String)
+}
+
+/** H4-1：带 [CallbackContext] 的失败回调。 */
+interface FailureWithContextListener {
+    fun onFailure(code: Int, error: String, context: CallbackContext)
 }
 
 /** H2-1：失败回调（带服务端错误体与上下文，J4）。 */

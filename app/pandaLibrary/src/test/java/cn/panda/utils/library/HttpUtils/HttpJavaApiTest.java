@@ -237,6 +237,36 @@ public class HttpJavaApiTest {
 
     // ------------------------------------------------------------ 编译契约
 
+    /** H4-1：带 `CallbackContext` 的回调在 Java 侧可用，且能在回调内转发事件。 */
+    @Test(timeout = 30_000)
+    public void javaContextCallbacksCanForward() throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(200).setBody("raw"));
+
+        final CountDownLatch done = new CountDownLatch(1);
+        final AtomicInteger successes = new AtomicInteger(0);
+        final AtomicInteger failures = new AtomicInteger(0);
+        final AtomicReference<Integer> forwardedCode = new AtomicReference<>();
+
+        http.get(server.url("/ctx").toString())
+                .onSuccess((code, body, ctx) -> {
+                    successes.incrementAndGet();
+                    // D11：回调内转发只是入队，不会递归
+                    ctx.failure(499, "converted");
+                })
+                .onFailure((code, error, ctx) -> {
+                    failures.incrementAndGet();
+                    forwardedCode.set(code);
+                    ctx.complete();
+                })
+                .onComplete(done::countDown)
+                .execute();
+
+        assertTrue("上下文回调未在 10s 内完成", done.await(10, TimeUnit.SECONDS));
+        assertEquals(1, successes.get());
+        assertEquals("转发应恰好触发一次 onFailure", 1, failures.get());
+        assertEquals(Integer.valueOf(499), forwardedCode.get());
+    }
+
     /**
      * 只构建请求，不执行。任何方法被改签名/删除，本方法立即编译失败。
      */
@@ -260,7 +290,9 @@ public class HttpJavaApiTest {
                 .onDataChunk((bytes, isLast) -> { })
                 .onStart(() -> { })
                 .onSuccess((c, b) -> { })
+                .onSuccess((c, b, ctx) -> { })
                 .onFailure((c, e) -> { })
+                .onFailure((c, e, ctx) -> { })
                 .onFailure((c, e, b, ctx) -> { })
                 .onResponse(resp -> { })
                 .strictSuccess()
@@ -299,7 +331,9 @@ public class HttpJavaApiTest {
                 .uploadProgress(progress)
                 .onStart(() -> { })
                 .onSuccess((c, b) -> { })
+                .onSuccess((c, b, ctx) -> { })
                 .onFailure((c, e) -> { })
+                .onFailure((c, e, ctx) -> { })
                 .onFailure((c, e, b, ctx) -> { })
                 .onResponse(resp -> { })
                 .strictSuccess()
@@ -322,7 +356,9 @@ public class HttpJavaApiTest {
                 .fields(map)
                 .onStart(() -> { })
                 .onSuccess((c, b) -> { })
+                .onSuccess((c, b, ctx) -> { })
                 .onFailure((c, e) -> { })
+                .onFailure((c, e, ctx) -> { })
                 .onFailure((c, e, b, ctx) -> { })
                 .onResponse(resp -> { })
                 .strictSuccess()
@@ -343,7 +379,9 @@ public class HttpJavaApiTest {
                 .json(Collections.singletonMap("k", "v"))
                 .onStart(() -> { })
                 .onSuccess((c, b) -> { })
+                .onSuccess((c, b, ctx) -> { })
                 .onFailure((c, e) -> { })
+                .onFailure((c, e, ctx) -> { })
                 .onFailure((c, e, b, ctx) -> { })
                 .onResponse(resp -> { })
                 .strictSuccess()
@@ -371,7 +409,9 @@ public class HttpJavaApiTest {
                 .overwrite()
                 .onStart(() -> { })
                 .onSuccess((c, b) -> { })
+                .onSuccess((c, b, ctx) -> { })
                 .onFailure((c, e) -> { })
+                .onFailure((c, e, ctx) -> { })
                 .onFailure((c, e, b, ctx) -> { })
                 .onResponse(resp -> { })
                 .strictSuccess()
@@ -399,7 +439,9 @@ public class HttpJavaApiTest {
                 .reconnect()
                 .onStart(() -> { })
                 .onSuccess((c, b) -> { })
+                .onSuccess((c, b, ctx) -> { })
                 .onFailure((c, e) -> { })
+                .onFailure((c, e, ctx) -> { })
                 .onFailure((c, e, b, ctx) -> { })
                 .onResponse(resp -> { })
                 .strictSuccess()
@@ -434,6 +476,45 @@ public class HttpJavaApiTest {
         ByteString empty = ByteString.EMPTY;
         http.webSocket("wss://example.com/socket").send(empty);
         http.webSocket("wss://example.com/socket").isConnected();
+
+        // ---- PATCH / HEAD / OPTIONS（H4-1：带上下文的回调同样可用）
+        http.patch("https://example.com/patch")
+                .header("a", "b")
+                .json("{}")
+                .field("k", "v")
+                .onStart(() -> { })
+                .onSuccess((c, b) -> { })
+                .onSuccess((c, b, ctx) -> { })
+                .onFailure((c, e) -> { })
+                .onFailure((c, e, ctx) -> { })
+                .onFailure((c, e, b, ctx) -> { })
+                .onCancel(ctx -> { })
+                .cancelAsFailure()
+                .onComplete(() -> { });
+
+        http.head("https://example.com/head")
+                .header("a", "b")
+                .query("q", "1")
+                .tag("tag")
+                .closeConnection()
+                .onSuccess((c, b) -> { })
+                .onSuccess((c, b, ctx) -> { })
+                .onFailure((c, e) -> { })
+                .onFailure((c, e, ctx) -> { })
+                .onCancel(ctx -> { })
+                .onComplete(() -> { });
+
+        http.options("https://example.com/options")
+                .header("a", "b")
+                .query("q", "1")
+                .tag("tag")
+                .closeConnection()
+                .onSuccess((c, b) -> { })
+                .onSuccess((c, b, ctx) -> { })
+                .onFailure((c, e) -> { })
+                .onFailure((c, e, ctx) -> { })
+                .onCancel(ctx -> { })
+                .onComplete(() -> { });
 
         // ---- Java 门面的其它入口
         HttpClientJava.create();

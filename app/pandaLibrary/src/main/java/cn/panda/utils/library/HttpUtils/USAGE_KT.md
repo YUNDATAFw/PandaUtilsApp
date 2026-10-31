@@ -749,7 +749,7 @@ client.get(url).closeConnection(true)
 
 | 项目 | 说明 |
 |------|------|
-| 功能 | 设置请求成功的回调。在 HTTP 状态码为 2xx/3xx 时触发 |
+| 功能 | 设置请求成功的回调。默认 HTTP 状态码为 `200..299` 时触发（可用 `successCodes` / `successWhen` / `strictSuccess` 调整） |
 | 参数 | `block: (Int, String) -> Unit` — 两个参数：`code`（HTTP 状态码）、`body`（完整响应体字符串） |
 | 返回值 | `T` — 当前请求实例，用于链式调用 |
 
@@ -1407,10 +1407,10 @@ client.download("https://example.com/file.zip")
 ```kotlin
 client.download("https://example.com/large.zip")
     .to("/downloads/large.zip")
-    .resume(true)  // 启用断点续传（默认）
+    .resume(true)  // 启用断点续传（默认关闭）
 
-// 注意：需要服务端支持 Range 请求头
-// 如果已有部分下载的文件，会自动发送 Range 头从断点处继续下载
+// 注意：需要服务端支持 Range 请求头；服务器必须返回 206，
+// 若忽略 Range 返回 200，请求会失败并保留原文件。
 ```
 
 ### 8.3 多线程下载
@@ -1422,12 +1422,14 @@ client.download("https://example.com/large.zip")
     .multiThread(4)
     .execute()
 
-// 使用所有可用核心
+// 使用 CPU 核心数（显式开启多连接）
 client.download("https://example.com/large.zip")
     .to("/downloads/large.zip")
-    .multiThread() // 默认 Runtime.getRuntime().availableProcessors()
+    .multiThread() // 零参重载 = Runtime.getRuntime().availableProcessors()
     .execute()
 ```
+
+> 不调用 `multiThread(...)` 时默认是**单连接**（D4）；`multiThread()` 零参才会按 CPU 核心数开启多分片。
 
 ### 8.4 速度限制
 
@@ -1461,7 +1463,7 @@ client.download("https://example.com/file.zip")
 ### 8.6 覆盖策略
 
 ```kotlin
-// 覆盖已存在文件（默认 true）
+// 覆盖已存在文件（默认不覆盖；overwrite() 零参等价于 overwrite(true)）
 client.download("https://example.com/file.zip")
     .to("/downloads/file.zip")
     .overwrite(true)
@@ -1554,16 +1556,16 @@ fun downloadVideo(url: String, fileName: String) {
 |------|------|
 | 功能 | 设置是否启用断点续传。启用后如果目标文件已存在部分内容，自动发送 `Range` 请求头从断点处继续下载 |
 | 参数 | `enabled: Boolean` — `true` 启用，`false` 禁用 |
-| 默认值 | `true` |
+| 默认值 | `false`（不调用 `resume()` 时不启用；`resume()` 零参等价于 `resume(true)`） |
 | 返回值 | `DownloadRequest` — 当前请求实例 |
-| 注意 | 需要服务端支持 `Accept-Ranges` 和 `Range` 请求头 |
+| 注意 | 需要服务端支持 `Accept-Ranges` 和 `Range` 请求头；必须返回 `206` |
 
 **`multiThread(threadCount: Int = Runtime.getRuntime().availableProcessors()): DownloadRequest`**  
 
 | 项目 | 说明 |
 |------|------|
 | 功能 | 设置多线程下载的线程数。将文件分成多个块并行下载，提高下载速度 |
-| 参数 | `threadCount: Int` — 线程数，默认为 CPU 核心数 |
+| 参数 | `threadCount: Int` — 线程数；零参重载使用 CPU 核心数，不调用 `multiThread(...)` 时默认 1（单连接） |
 | 返回值 | `DownloadRequest` — 当前请求实例 |
 | 注意 | 多线程下载需要服务端支持 Range 请求。线程数并非越大越好，建议 4-8 之间 |
 
@@ -1608,8 +1610,9 @@ fun downloadVideo(url: String, fileName: String) {
 |------|------|
 | 功能 | 设置是否覆盖已存在的文件 |
 | 参数 | `overwrite: Boolean` — `true` 覆盖，`false` 跳过 |
-| 默认值 | `true` |
+| 默认值 | `false`（不调用 `overwrite()` 时不覆盖；`overwrite()` 零参等价于 `overwrite(true)`） |
 | 返回值 | `DownloadRequest` — 当前请求实例 |
+| 注意 | `resume=true` 时续传优先，不会先删除已有文件 |
 
 ---
 
@@ -2585,7 +2588,7 @@ client.get(url)
         showLoading()
     }
     .onSuccess { code, body ->
-        // 2a. 请求成功时（HTTP 2xx/3xx）
+        // 2a. 请求成功时（默认 HTTP 200..299）
         handleSuccess(body)
     }
     .onFailure { code, error ->

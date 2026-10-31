@@ -1,8 +1,8 @@
 # HttpUtils（OkHttp 封装）完善与修复规划
 
-> **文档版本**：v1.2  
+> **文档版本**：v1.3  
 > **创建日期**：2026-10-30  
-> **最近更新**：2026-10-31（H0–H3 已完成，H4 进行中）  
+> **最近更新**：2026-10-31（H0–H4 全部完成，M5 已交付）  
 > **负责模块**：`app/pandaLibrary/src/main/java/cn/panda/utils/library/HttpUtils/`  
 > **目标**：在不破坏现有公开 API 的前提下，修复请求生命周期、下载、SSE、WebSocket、日志等确定性缺陷，补齐 Cookie / 响应模型 / 请求级超时等关键能力，并建立可回归的 Kotlin + Java 双语言测试体系。  
 > **非目标**：不引入 Retrofit / 协程网络框架，不做 HTTP/3，不重写 Registry 模块。
@@ -252,14 +252,14 @@ http.post("https://api.example.com/upload")
 | H3-4 | 上传进度：okio 分段 + 节流 + 可取消；修 `bytes()` 的 `multipart/mixed` | 100MB 上传内存 < 2MB |
 | H3-5 | **流式模块 Java 侧**：`DownloadRequestJava` 零参重载、`SseRequestJava` 事件对象、`WebSocketRequestJava` 状态/队列同步 | 三个模块的 Java 契约测试全绿 |
 
-### Phase H4：收尾（进行中）
+### Phase H4：收尾（✅ 已完成）
 
-| ID | 任务 |
-|------|------|
-| H4-1 | `HttpClientJava` 全量对齐（`CallbackContext` 重载、`asSse` 配置、新增能力），`HttpJavaParityTest` 覆盖 100% 公开方法 |
-| H4-2 | `HttpUtils` 工具类：Locale 修正、URL 取文件名边界 |
-| H4-3 | 更新 4 份 USAGE 文档；新增 `docs/HTTP_MIGRATION.md`（行为变更清单）；`consumer-rules.pro` 补 R8 说明 |
-| H4-4 | 全量测试 + `:app:assembleDebug` + 性能冒烟（100MB 下载 / SSE 1000 事件 / WS 断网重连） |
+| ID | 任务 | 验收标准 |
+|------|------|----------|
+| H4-1 | `HttpClientJava` 全量对齐（`SuccessWithContextListener` / `FailureWithContextListener`、`asSse` 配置、新增能力），`HttpJavaParityTest` 覆盖 100% 公开方法 | Java 侧可用 3 参上下文回调并在回调内转发；PATCH/HEAD/OPTIONS 契约编译通过 |
+| H4-2 | `HttpUtils` 工具类：Locale 修正、URL 取文件名边界 | 德语/土耳其语区域下 `formatFileSize` / `guessMimeType` 稳定；无 path 的 URL 返回 `"download"` |
+| H4-3 | 更新 4 份 USAGE 文档；新增 `docs/HTTP_MIGRATION.md`（行为变更清单）；`consumer-rules.pro` 补 R8 说明 | 文档与实现一致（成功码 / 取消 / 下载默认值 / LogSink / peekBody） |
+| H4-4 | 全量测试 + `:app:assembleDebug` + 性能冒烟（100MB 下载 / SSE 1000 事件 / WS 断网重连） | debug + release 各 413 tests 全绿；`BUILD SUCCESSFUL`；冒烟 3 用例通过 |
 
 ---
 
@@ -310,6 +310,7 @@ http.post("https://api.example.com/upload")
 | 协议 | MockWebServer | GET/POST/PUT/DELETE/PATCH、201/204/206、非 2xx errorBody、多值头、cookie、重定向、超时、chunked |
 | 并发 | JUnit + `CountDownLatch` | 限流、cancel、shutdown、回调异常隔离、回调嵌套顺序 |
 | 流式 | MockWebServer 分块 body | SSE 多行事件 / 断线续传、下载中断、上限保护 |
+| **性能冒烟** | `HttpSmokeTest`（裸 `ServerSocket` 流式响应） | 100MB 下载边收边落盘 + MD5 一致、SSE 1000 事件有序、WebSocket 断网自动重连 |
 | **Java 编译** | `src/test/java/**/*.java` | 全部公开 API 的真实 Java 调用，签名变更即编译失败 |
 | **Java 对等** | 反射 | Kotlin 接口方法 ↔ `*Java` 包装类方法一一对应 |
 | 回归 | 现有 `:app:pandaLibrary:test` | Registry 258 用例不得受影响 |
@@ -352,4 +353,4 @@ http.post("https://api.example.com/upload")
 | **M2** | ✅ H1 完成：7 个 P0 全部关闭，双跑全绿，Java 契约测试通过 |
 | **M3** | ✅ H2 完成：响应模型 / Cookie / 请求级超时 / JSON 可用，Java 侧同步 |
 | **M4** | ✅ H3 完成：下载 / SSE / WebSocket 可上生产，Java 侧同步 |
-| **M5** | H4 完成：Java 对等测试 100%、文档更新、性能冒烟通过 |
+| **M5** | ✅ H4 完成：Java 对等测试 100%、文档更新、性能冒烟通过 |

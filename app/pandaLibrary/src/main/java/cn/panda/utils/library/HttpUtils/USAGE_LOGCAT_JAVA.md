@@ -29,7 +29,7 @@
   - [5.6 自定义日志 Tag](#56-自定义日志-tag)
   - [5.7 自定义日志回调](#57-自定义日志回调)
 - [6. 手动日志输出](#6-手动日志输出)
-- [7. 响应体重建机制](#7-响应体重建机制)
+- [7. 响应体处理机制](#7-响应体处理机制)
 - [8. 请求体安全读取](#8-请求体安全读取)
 - [9. 完整示例](#9-完整示例)
 
@@ -212,6 +212,49 @@ LogCat.builder().maskSensitiveData(true);
 
 ---
 
+#### `LogCat sink(LogSink sink)`
+
+覆盖日志出口（D8）。默认出口是 `LogSinks.INSTANCE.getDefault()`，即 `AndroidLogSink`（`android.util.Log`）。
+
+| 项目 | 说明 |
+|------|------|
+| **功能** | 把当前 `LogCat` 的日志改写到自定义 `LogSink`（Java 可直接用 lambda） |
+| **参数** | `sink: LogSink` — 函数式接口 `void log(LogLevel level, String tag, String message)` |
+| **默认值** | `null`（使用全局 `LogSinks`） |
+| **返回值** | `LogCat` — 当前实例，用于链式调用 |
+| **示例** | 见下方 |
+
+```java
+import cn.panda.utils.library.HttpUtils.interceptor.LogSink;
+
+LogCat logCat = LogCat.builder()
+    .logTag("AppHTTP")
+    .sink((level, tag, message) -> {
+        // 写入文件 / 上传 / 自定义控制台
+        logWriter.write("[" + level + "][" + tag + "] " + message);
+    })
+    .build();
+```
+
+---
+
+#### `LogCat maxBodyBytes(long bytes)`
+
+响应体日志取样上限（H1-1），默认 `256 * 1024`。
+
+| 项目 | 说明 |
+|------|------|
+| **功能** | 只 `peekBody(maxBodyBytes)` 取样日志，不消费原始 body；超出时追加 `[TRUNCATED: ...]` |
+| **参数** | `bytes: long` — 取样字节数；负数表示不限制（不建议） |
+| **默认值** | `256 * 1024` |
+| **返回值** | `LogCat` — 当前实例，用于链式调用 |
+
+```java
+LogCat.builder().maxBodyBytes(64 * 1024); // 只记录前 64KB
+```
+
+---
+
 #### `LogCat urlWhitelist(String... urls)`
 
 设置 URL 白名单，仅记录包含指定关键字的 URL。
@@ -274,42 +317,27 @@ LogCat.builder().statusCodeFilter(400, 401, 403, 404, 500, 502, 503);
 
 ---
 
-#### `LogCat logCallback(LogCallback callback)`
+#### `LogCat logCallback(Function3<LogCat.LogLevel, String, String, Unit> callback)`
 
 设置自定义日志处理回调。
 
 | 项目 | 说明 |
 |------|------|
-| **功能** | 每次输出日志时额外调用此回调，用于文件写入、远程上报、Android Logcat 等 |
-| **参数** | `callback` — 函数式接口 `(LogLevel, String, String) -> Unit`。参数：`level`（日志级别）、`tag`（Tag）、`message`（完整日志内容） |
+| **功能** | 每次输出日志时，除了写入 `LogSink`，还会调用此回调 |
+| **参数** | Kotlin 函数类型 `(LogLevel, String, String) -> Unit`；Java lambda **必须返回** `kotlin.Unit.INSTANCE` |
 | **默认值** | `null`（不额外处理） |
 | **返回值** | `LogCat` — 当前实例，用于链式调用 |
 | **注意** | 回调在手动日志和拦截器日志中都会触发。回调内不应抛出异常 |
+| **推荐** | Java 侧更推荐用 [`sink(LogSink)`](#logcat-sinklogsink-sink)，没有 `Unit` 返回值的负担 |
 
 ```java
-LogCat.builder().logCallback((level, tag, message) -> {
-    // 写入 Android Logcat
-    switch (level) {
-        case VERBOSE:
-        case DEBUG:
-            android.util.Log.d(tag, message);
-            break;
-        case INFO:
-            android.util.Log.i(tag, message);
-            break;
-        case WARN:
-            android.util.Log.w(tag, message);
-            break;
-        case ERROR:
-        case ASSERT:
-            android.util.Log.e(tag, message);
-            break;
-    }
+import kotlin.Unit;
 
-    // 错误上报
+LogCat.builder().logCallback((level, tag, message) -> {
     if (level == LogCat.LogLevel.ERROR) {
         CrashReporter.log("[" + tag + "] " + message);
     }
+    return Unit.INSTANCE;
 });
 ```
 
@@ -324,10 +352,8 @@ LogCat logCat = LogCat.builder()
     .maskSensitiveData(true)
     .urlWhitelist("api.example.com")
     .statusCodeFilter(200, 201, 302)
-    .logCallback((level, tag, msg) -> {
-        // 写入文件
-        logWriter.write(level, tag, msg);
-    })
+    .maxBodyBytes(64 * 1024)
+    .sink((level, tag, msg) -> logWriter.write("[" + level + "][" + tag + "] " + msg))
     .build();
 ```
 
@@ -354,13 +380,15 @@ public enum LogLevel {
 
 | 级别 | ordinal | 输出目标 | 含义 | 推荐场景 |
 |------|---------|----------|------|----------|
-| `VERBOSE` | 0 | `System.out` | 全部输出 | 完整调试 |
-| `DEBUG` | 1 | `System.out` | 调试日志 | 开发调试 |
-| `INFO` | 2 | `System.out` | 信息日志 | 关键操作记录 |
-| `WARN` | 3 | `System.err` | 警告日志 | 潜在问题 |
-| `ERROR` | 4 | `System.err` | 错误日志 | 请求失败/异常 |
-| `ASSERT` | 5 | `System.err` | 断言日志 | 严重错误 |
+| `VERBOSE` | 0 | `LogSink` | 全部输出 | 完整调试 |
+| `DEBUG` | 1 | `LogSink` | 调试日志 | 开发调试 |
+| `INFO` | 2 | `LogSink` | 信息日志 | 关键操作记录 |
+| `WARN` | 3 | `LogSink` | 警告日志 | 潜在问题 |
+| `ERROR` | 4 | `LogSink` | 错误日志 | 请求失败/异常 |
+| `ASSERT` | 5 | `LogSink` | 断言日志 | 严重错误 |
 | `NONE` | 6 | — | 关闭日志 | 完全关闭 |
+
+> H1-1 起统一走 `LogSink`（默认 `AndroidLogSink` → `android.util.Log`），不再写 `System.out` / `System.err`。
 
 ### 3.2 日志过滤规则
 
@@ -598,10 +626,12 @@ LogCat.builder().logTag("AppHTTP");
 // 默认 "HttpUtils-LogCat"
 ```
 
-### 5.7 自定义日志回调
+### 5.7 自定义日志出口
+
+Java 侧推荐用 `sink(LogSink)`（无返回值负担）：
 
 ```java
-LogCat.builder().logCallback((level, tag, message) -> {
+LogCat.builder().sink((level, tag, message) -> {
     // 写入文件
     try (FileWriter fw = new FileWriter(logFile, true)) {
         fw.write("[" + level + "][" + tag + "] " + message + "\n");
@@ -615,6 +645,8 @@ LogCat.builder().logCallback((level, tag, message) -> {
     }
 });
 ```
+
+`logCallback` 仍然可用，但 Java lambda 必须返回 `kotlin.Unit.INSTANCE`（见 [2.2](#logcat-logcallbackfunction3logcatloglevel-string-string-unit-callback)）。
 
 ---
 
@@ -637,25 +669,25 @@ LogCat 可不作为拦截器，直接当作日志工具使用。手动日志同�
 - **示例**：`logger.d("Response: " + body);`
 
 #### `void i(String message)`
-输出 `INFO` 级别日志到 `System.out`。
+输出 `INFO` 级别日志。
 - **参数** `message`：日志内容
 - **过滤**：`logLevel ≤ INFO` 时输出
 - **示例**：`logger.i("请求成功，状态码: " + code);`
 
 #### `void w(String message)`
-输出 `WARN` 级别日志到 `System.err`。
+输出 `WARN` 级别日志。
 - **参数** `message`：日志内容
 - **过滤**：`logLevel ≤ WARN` 时输出
 - **示例**：`logger.w("重试第 " + retry + " 次");`
 
 #### `void e(String message)`
-输出 `ERROR` 级别日志到 `System.err`。
+输出 `ERROR` 级别日志。
 - **参数** `message`：日志内容
 - **过滤**：`logLevel ≤ ERROR` 时输出
 - **示例**：`logger.e("网络请求失败: " + e.getMessage());`
 
 #### `void a(String message)`
-输出 `ASSERT` 级别日志到 `System.err`。
+输出 `ASSERT` 级别日志。
 - **参数** `message`：日志内容
 - **过滤**：`logLevel ≤ ASSERT` 时输出
 - **示例**：`logger.a("严重错误，需立即处理");`
@@ -697,15 +729,16 @@ logger.d("{\"name\":\"Alice\",\"age\":30}");
 
 ---
 
-## 7. 响应体重建机制
+## 7. 响应体处理机制
 
-LogCat 读取响应体进行日志记录后，会**重建 Response 对象**，确保下游能正常读取 body。
+H1-1 起，LogCat **不再读取并重建 Response**，而是用 `peekBody()` 取样日志：原始 body 不会被消费，下游仍可正常读取。
 
 关键点：
-- 通过克隆 `Buffer` 实现无损读取
-- Gzip 压缩的响应自动解压后记录
-- 超过 1MB 截断并追加 `[CONTENT TRUNCATED]` 防 OOM
-- 重建的 Response 可正常调用 `body.string()`、`body.byteStream()` 等
+- 只记录文本类（`text/*`，排除 `text/event-stream`、`json`/`xml`/表单等），二进制标记 `[SKIPPED]`
+- 未知长度（chunked / SSE 长连接）直接跳过，避免阻塞流式响应
+- 只取样 `maxBodyBytes`（默认 256KB），超出追加 `[TRUNCATED: ...]`
+- `peekBody()` 只读副本，不存在「重建 Response」的开销
+- 不手动解 gzip：应用拦截器拿到的 body 已由 OkHttp 透明解压
 
 ---
 
@@ -759,7 +792,7 @@ LogCat logCat = LogCat.builder()
     .formatJson(false)
     .showThreadInfo(false)
     .maskSensitiveData(true)  // 安全必须开启
-    .logCallback((level, tag, msg) -> {
+    .sink((level, tag, msg) -> {
         if (level == LogCat.LogLevel.ERROR) {
             remoteLogUploader.upload(tag, msg);
         }
@@ -810,6 +843,8 @@ HttpClientJava client = HttpClientJava.builder()
 
 ### Android Logcat 输出 + 文件持久化
 
+默认 `LogSink` 已经输出到 Android Logcat；这里再叠加文件持久化：
+
 ```java
 import android.util.Log;
 
@@ -818,7 +853,7 @@ LogCat logCat = LogCat.builder()
     .logLevel(LogCat.LogLevel.DEBUG)
     .formatJson(true)
     .maskSensitiveData(true)
-    .logCallback((level, tag, message) -> {
+    .sink((level, tag, message) -> {
         // Android Logcat
         switch (level) {
             case VERBOSE: Log.v(tag, message); break;
@@ -874,7 +909,7 @@ LogCat debugLogCat = LogCat.builder()
 // 错误监控（仅错误级别 + 上报）
 LogCat errorLogCat = LogCat.builder()
     .logLevel(LogCat.LogLevel.ERROR)
-    .logCallback((level, tag, msg) -> {
+    .sink((level, tag, msg) -> {
         uploadCrashReport(msg);
     })
     .build();
