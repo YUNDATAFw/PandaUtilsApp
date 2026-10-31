@@ -134,9 +134,15 @@ public class RegistryMetricsTest {
                 && snapshot.getReadLatencyP99Micros() != RegistryMetrics.OVERFLOW_MICROS) {
             assertTrue(snapshot.getReadLatencyP50Micros()
                     <= snapshot.getReadLatencyP99Micros());
+            assertTrue("P99 不应超过精确最大值",
+                    snapshot.getReadLatencyP99Micros()
+                            <= snapshot.getReadLatencyMaxMicros());
         }
         assertTrue(snapshot.getWriteLatencyMaxMicros()
                 >= snapshot.getWriteLatencyP50Micros());
+        assertTrue("写 P99 不应超过精确最大值",
+                snapshot.getWriteLatencyP99Micros()
+                        <= snapshot.getWriteLatencyMaxMicros());
     }
 
     @Test

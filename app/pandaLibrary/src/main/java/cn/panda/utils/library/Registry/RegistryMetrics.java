@@ -149,21 +149,34 @@ public final class RegistryMetrics {
         long hits = memtableHitCount.get();
         long disk = diskReadCount.get();
         long notFound = notFoundCount.get();
+        long readMax = readMaxMicros.get();
+        long writeMax = writeMaxMicros.get();
         return new Snapshot(
                 reads, hits, disk, notFound,
-                percentile(readBuckets, reads, 50d),
-                percentile(readBuckets, reads, 99d),
-                readMaxMicros.get(),
+                capPercentile(percentile(readBuckets, reads, 50d), readMax),
+                capPercentile(percentile(readBuckets, reads, 99d), readMax),
+                readMax,
                 writeCount.get(),
-                percentile(writeBuckets, writeCount.get(), 50d),
-                percentile(writeBuckets, writeCount.get(), 99d),
-                writeMaxMicros.get(),
+                capPercentile(percentile(writeBuckets, writeCount.get(), 50d), writeMax),
+                capPercentile(percentile(writeBuckets, writeCount.get(), 99d), writeMax),
+                writeMax,
                 compactCount.get(),
                 compactTotalNanos.get() / 1_000_000L,
                 compactMaxNanos.get() / 1_000_000L,
                 compactLastNanos.get() / 1_000_000L,
                 fileSizeBytes, redoLogSizeBytes, walSizeBytes,
                 keyCount, undoCount, redoCount, storageVersion);
+    }
+
+    /**
+     * 直方图返回的是桶上界，可能大于实际观测到的最大值（例如最大值 60µs 落在 100µs 桶）。
+     * 这里用精确最大值封顶，保证 {@code P50/P99 <= max} 恒成立。
+     */
+    private static long capPercentile(long percentileMicros, long maxMicros) {
+        if (percentileMicros == OVERFLOW_MICROS) {
+            return OVERFLOW_MICROS;
+        }
+        return maxMicros > 0 ? Math.min(percentileMicros, maxMicros) : percentileMicros;
     }
 
     private static long percentile(AtomicLongArray buckets, long total, double percentile) {
