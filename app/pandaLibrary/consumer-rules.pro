@@ -31,4 +31,11 @@
 # - 如果字段名与 JSON key 不一致，请在 POJO 里改用显式的 DTO 转换。
 #
 # 其它模块（Registry 等）不依赖反射访问使用方类，无需额外规则。
+#
+# BluetoothUtils：
+# - 协议帧、Header、GATT 队列、Nordic Android-BLE-Library 2.11.0 均不使用反射，
+#   无需额外 keep 规则；
+# - 唯一可能触发反射的路径是调用 BtCodec.json(MyModel.class) 时复用了
+#   HttpUtils.json.JsonCodec，此时同样按上面第 2 条为模型包保留字段名与无参构造；
+#   推荐使用 BtBody.json(String) / BtBody.msgpack(Map) 或 BtCodec.msgpackMap() 避开反射。
 # ============================================================================

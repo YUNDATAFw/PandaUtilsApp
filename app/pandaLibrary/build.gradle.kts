@@ -37,6 +37,7 @@ android {
 dependencies {
 
     api(libs.okhttp)
+    api(libs.nordic.ble)
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
