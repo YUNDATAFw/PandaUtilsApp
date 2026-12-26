@@ -148,10 +148,17 @@ class BluetoothClient internal constructor(
         links[key] = link
         link.addCallback(object : BtCallback {
             override fun onStateChanged(state: LinkState) {
-                if (!state.isReady) return
-                // 确定性仲裁 + 去重后保留唯一链路。
-                val current = links[key]
-                if (current === link) linkWaiter.complete(BtResult.success(link))
+                if (state.isReady) {
+                    // 确定性仲裁 + 去重后保留唯一链路。
+                    val current = links[key]
+                    if (current === link) linkWaiter.complete(BtResult.success(link))
+                } else if (state is LinkState.Failed || state is LinkState.Closed) {
+                    // 终态失败立即唤醒 awaitLink，避免一直等到超时且看不到真实错误。
+                    if (links.values.none { it.isReady }) {
+                        val error = (state as? LinkState.Failed)?.error ?: BtError.Closed()
+                        linkWaiter.complete(BtResult.failure(error))
+                    }
+                }
             }
         })
         return link

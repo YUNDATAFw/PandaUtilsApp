@@ -466,6 +466,7 @@ class BleGattServerManager internal constructor(
 
     private val observers = CopyOnWriteArrayList<ServerObserver>()
     private var advertising = false
+    private var advertiseWaiter = BtResultWaiter<Unit>()
 
     init {
         super.setServerObserver(object : ServerObserver {
@@ -486,11 +487,15 @@ class BleGattServerManager internal constructor(
     private val advertiseCallback = object : AdvertiseCallback() {
         override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
             BtLog.info("BLE 广播已启动, deviceId=${config.deviceId}")
+            advertiseWaiter.complete(BtResult.success(Unit))
         }
 
         override fun onStartFailure(errorCode: Int) {
             advertising = false
             BtLog.warn("BLE 广播启动失败: errorCode=$errorCode")
+            advertiseWaiter.complete(
+                BtResult.failure(BtError.Unsupported(message = "BLE advertising failed, errorCode=$errorCode"))
+            )
         }
     }
 
@@ -547,9 +552,10 @@ class BleGattServerManager internal constructor(
                 .addServiceUuid(ParcelUuid(config.profile.serviceUuid))
                 .addManufacturerData(DEFAULT_APP_ID, shortIdBytes(config.deviceId))
                 .build()
+            advertiseWaiter = BtResultWaiter()
             advertiser.startAdvertising(settings, data, advertiseCallback)
             advertising = true
-            BtResult.success(Unit)
+            advertiseWaiter.awaitResult(1_500L)
         } catch (t: Throwable) {
             BtResult.failure(BtError.Unsupported(message = "Start advertising failed: ${t.message}"))
         }

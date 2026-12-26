@@ -16,8 +16,10 @@ import cn.panda.utils.library.BluetoothUtils.scan.BtScanner
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 真实 BLE 双机握手与消息互发测试。
@@ -43,6 +45,8 @@ object BtDualDeviceTest {
         val localTag = "${Build.MODEL}-${UUID.randomUUID().toString().take(8)}"
         val cases = ArrayList<CaseResult>()
         val linkInfo = JSONObject()
+        val discovered = AtomicInteger(0)
+        val scanErrors = Collections.synchronizedList(mutableListOf<String>())
 
         var client: BluetoothClient? = null
         var scanner: BtScanner? = null
@@ -77,7 +81,10 @@ object BtDualDeviceTest {
             onProgress("启动扫描，等待对端（请在另一台设备同时点开始）…")
             scanner = client.scanner()
             cases.add(runCase("ble_scan_start") {
-                val r = scanner!!.start({}, {})
+                val r = scanner!!.start(
+                    onFound = { discovered.incrementAndGet() },
+                    onError = { scanErrors.add(it.toString()) }
+                )
                 if (r.isFailure) fail(r.error.toString())
                 "scanning, waiting for peer arbitration"
             })
@@ -85,7 +92,11 @@ object BtDualDeviceTest {
             onProgress("等待仲裁建连 / MTU / CCCD / 认证（最长 25 秒）…")
             val linkResult: BtResult<BtLink> = client.awaitLink(25_000L)
             cases.add(runCase("link_arbitration_ready") {
-                if (linkResult.isFailure) fail("awaitLink: ${linkResult.error}")
+                linkInfo.put("discovered", discovered.get())
+                    .put("scanErrors", JSONArray(scanErrors.toList()))
+                if (linkResult.isFailure) {
+                    fail("awaitLink: ${linkResult.error}; discovered=${discovered.get()}, scanErrors=$scanErrors")
+                }
                 val ready = linkResult.getOrThrow()
                 link = ready
                 val diag = ready.diagnostics()
@@ -94,7 +105,7 @@ object BtDualDeviceTest {
                     .put("mtu", ready.mtu)
                     .put("deviceId", diag.deviceId)
                     .put("authMode", authMode.name)
-                "role=${ready.localRole}, mtu=${ready.mtu}, state=${diag.state}"
+                "role=${ready.localRole}, mtu=${ready.mtu}, discovered=${discovered.get()}, state=${diag.state}"
             })
 
             cases.add(runCase("psk_handshake") {

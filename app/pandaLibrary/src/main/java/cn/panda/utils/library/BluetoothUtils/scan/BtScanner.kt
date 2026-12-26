@@ -13,6 +13,7 @@ import cn.panda.utils.library.BluetoothUtils.model.BtError
 import cn.panda.utils.library.BluetoothUtils.model.BtResult
 import cn.panda.utils.library.BluetoothUtils.permission.BtPermissions
 import cn.panda.utils.library.BluetoothUtils.transport.BleGattServerManager
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -116,8 +117,9 @@ class BtScanner internal constructor(
 
     private fun parse(result: ScanResult): BtDevice? {
         val scanRecord = result.scanRecord ?: return null
+        val serviceUuids = scanRecord.serviceUuids?.map { it.uuid }
         val serviceData = filter.serviceUuid?.let { scanRecord.getServiceData(android.os.ParcelUuid(it)) }
-        if (filter.serviceUuid != null && serviceData == null) return null
+        if (!matchesService(serviceUuids, serviceData, filter.serviceUuid)) return null
         val manufacturer = scanRecord.getManufacturerSpecificData(0xFFFF)
         if (filter.appId != null) {
             if (manufacturer == null || manufacturer.size < 2) return null
@@ -144,5 +146,22 @@ class BtScanner internal constructor(
             shortDeviceId = shortId,
             seenAtMs = System.currentTimeMillis()
         )
+    }
+
+    companion object {
+        /**
+         * 广播匹配：广播包里的 128-bit Service UUID（serviceUuids）与可选的 serviceData 均可命中。
+         * 本组件广播只带 Service UUID + manufacturerData，不带 serviceData，
+         * 因此不能仅以 getServiceData 为过滤条件。
+         */
+        internal fun matchesService(
+            advertisedUuids: List<UUID>?,
+            serviceData: ByteArray?,
+            expected: UUID?
+        ): Boolean {
+            if (expected == null) return true
+            if (advertisedUuids?.any { it == expected } == true) return true
+            return serviceData != null
+        }
     }
 }
