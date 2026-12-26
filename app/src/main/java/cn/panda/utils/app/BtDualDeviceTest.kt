@@ -9,6 +9,7 @@ import cn.panda.utils.library.BluetoothUtils.client.BtLink
 import cn.panda.utils.library.BluetoothUtils.interceptor.BtCryptoInterceptor
 import cn.panda.utils.library.BluetoothUtils.model.AuthMode
 import cn.panda.utils.library.BluetoothUtils.model.BtResult
+import cn.panda.utils.library.BluetoothUtils.model.BtRole
 import cn.panda.utils.library.BluetoothUtils.payload.BtBody
 import cn.panda.utils.library.BluetoothUtils.permission.BtPermissions
 import cn.panda.utils.library.BluetoothUtils.scan.BtScanner
@@ -150,14 +151,27 @@ object BtDualDeviceTest {
                 "reply=$reply"
             })
 
-            onProgress("双向文件传输与 SHA-256 校验…")
+            onProgress("文件传输与 SHA-256 校验（由 Client 端发送，Server 端验证）…")
             cases.add(runCase("file_transfer_sha256") {
-                val result = active.sendFile(srcFile).awaitResult(15_000L)
-                if (result.isFailure) fail(result.error.toString())
-                val info = result.getOrThrow()
-                checkOk(targetFile.exists() && targetFile.readBytes().contentEquals(content),
-                    "收到文件内容与发送端不一致")
-                "size=${info.size}B, sha256=${info.sha256.take(16)}..."
+                // BtTransferSession 为单会话槽位：两端同时互发文件会撞 transferId，
+                // 因此按仲裁角色单向发送，另一端校验落盘内容与 SHA-256。
+                if (active.localRole == BtRole.CLIENT) {
+                    val result = active.sendFile(srcFile).awaitResult(15_000L)
+                    if (result.isFailure) fail(result.error.toString())
+                    val info = result.getOrThrow()
+                    "sent ${info.size}B, sha256=${info.sha256.take(16)}..."
+                } else {
+                    val deadline = System.currentTimeMillis() + 15_000L
+                    while (System.currentTimeMillis() < deadline) {
+                        if (targetFile.isFile && targetFile.length() == content.size.toLong() &&
+                            runCatching { targetFile.readBytes().contentEquals(content) }.getOrDefault(false)
+                        ) {
+                            return@runCase "received ${content.size}B, content verified"
+                        }
+                        Thread.sleep(100L)
+                    }
+                    fail("等待对端文件超时")
+                }
             })
         } finally {
             scanner?.close()
