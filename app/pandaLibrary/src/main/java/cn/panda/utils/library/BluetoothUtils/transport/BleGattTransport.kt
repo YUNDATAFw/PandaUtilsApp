@@ -550,7 +550,7 @@ class BleGattServerManager internal constructor(
             val data = AdvertiseData.Builder()
                 .setIncludeDeviceName(false)
                 .addServiceUuid(ParcelUuid(config.profile.serviceUuid))
-                .addManufacturerData(MANUFACTURER_ID, shortIdBytes(config.deviceId))
+                .addManufacturerData(MANUFACTURER_ID, advertiseManufacturerData(config.deviceId))
                 .build()
             advertiseWaiter = BtResultWaiter()
             advertiser.startAdvertising(settings, data, advertiseCallback)
@@ -599,6 +599,13 @@ class BleGattServerManager internal constructor(
         fun shortIdHex(deviceId: String): String = shortIdBytes(deviceId).joinToString("") {
             "%02X".format(it.toInt() and 0xFF)
         }
+
+        /** 广播载荷：[appId:2][shortDeviceId:3]，与 BtScanner.parse 的解析约定一致。 */
+        fun advertiseManufacturerData(deviceId: String): ByteArray =
+            byteArrayOf(
+                (DEFAULT_APP_ID ushr 8).toByte(),
+                DEFAULT_APP_ID.toByte()
+            ) + shortIdBytes(deviceId)
 
         fun randomServiceUuid(): UUID = UUID.randomUUID()
     }

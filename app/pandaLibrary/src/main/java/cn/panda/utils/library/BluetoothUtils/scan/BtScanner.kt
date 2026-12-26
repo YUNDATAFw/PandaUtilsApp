@@ -148,12 +148,19 @@ class BtScanner internal constructor(
         val serviceUuids = scanRecord.serviceUuids?.map { it.uuid }
         val serviceData = filter.serviceUuid?.let { scanRecord.getServiceData(android.os.ParcelUuid(it)) }
         if (!matchesService(serviceUuids, serviceData, filter.serviceUuid)) return null
-        val manufacturer = scanRecord.getManufacturerSpecificData(BleGattServerManager.MANUFACTURER_ID)
-        if (filter.appId != null) {
-            if (manufacturer == null || manufacturer.size < 2) return null
-            val appId = ((manufacturer[0].toInt() and 0xFF) shl 8) or (manufacturer[1].toInt() and 0xFF)
-            if (appId != filter.appId) return null
+        var manufacturer = scanRecord.getManufacturerSpecificData(BleGattServerManager.MANUFACTURER_ID)
+            ?.takeIf { it.size >= 2 && (((it[0].toInt() and 0xFF) shl 8) or (it[1].toInt() and 0xFF)) == filter.appId }
+        // 兼容旧版广播格式：manufacturerId=0x5041、载荷仅 3B shortId（无 appId 前缀）。
+        if (manufacturer == null && filter.appId == BleGattServerManager.DEFAULT_APP_ID) {
+            val legacy = scanRecord.getManufacturerSpecificData(BleGattServerManager.DEFAULT_APP_ID)
+            if (legacy != null && legacy.size == BleGattServerManager.SHORT_ID_BYTES) {
+                manufacturer = byteArrayOf(
+                    (BleGattServerManager.DEFAULT_APP_ID ushr 8).toByte(),
+                    BleGattServerManager.DEFAULT_APP_ID.toByte()
+                ) + legacy
+            }
         }
+        if (filter.appId != null && manufacturer == null) return null
         // manufacturerData = [appId:2][shortDeviceId:3]；shortId 为「自称」，仅用于仲裁。
         val shortId = if (manufacturer != null && manufacturer.size >= 2 + BleGattServerManager.SHORT_ID_BYTES) {
             manufacturer.copyOfRange(2, 2 + BleGattServerManager.SHORT_ID_BYTES)
