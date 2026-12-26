@@ -96,6 +96,18 @@ object BtDualDeviceTest {
                     .put("rawScans", scanner!!.rawScanCount)
                     .put("rawSample", scanner!!.rawScanSummary)
                     .put("scanErrors", JSONArray(scanErrors.toList()))
+                client?.let { c ->
+                    val s = c.serverStats()
+                    linkInfo.put("server", JSONObject()
+                        .put("open", s.open)
+                        .put("serviceAdded", s.serviceAdded)
+                        .put("advertising", s.advertising)
+                        .put("connectionEvents", s.connectionEvents)
+                        .put("connected", s.connectedCount)
+                        .put("descriptorWriteRequests", s.descriptorWriteRequests)
+                        .put("characteristicWriteRequests", s.characteristicWriteRequests)
+                        .putOpt("lastError", s.lastError))
+                }
                 if (linkResult.isFailure) {
                     fail("awaitLink: ${linkResult.error}; discovered=${discovered.get()}, rawScans=${scanner!!.rawScanCount}, rawSample=${scanner!!.rawScanSummary}, scanErrors=$scanErrors")
                 }

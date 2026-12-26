@@ -18,6 +18,7 @@ import cn.panda.utils.library.BluetoothUtils.scan.BtScanner
 import cn.panda.utils.library.BluetoothUtils.scan.ScanFilter
 import cn.panda.utils.library.BluetoothUtils.transport.BleGattServerManager
 import cn.panda.utils.library.BluetoothUtils.transport.BleGattTransport
+import cn.panda.utils.library.BluetoothUtils.transport.BtServerStats
 import cn.panda.utils.library.BluetoothUtils.transport.BtTransport
 import no.nordicsemi.android.ble.observer.ServerObserver
 import java.util.concurrent.ConcurrentHashMap
@@ -169,7 +170,15 @@ class BluetoothClient internal constructor(
         if (closed.get() || !serverStarted.get()) return
         val ctx = config.context ?: return
         val address = device.address
-        if (links.containsKey(address) || pending.containsKey(address)) return
+        val existing = pending[address]
+        if (existing != null) {
+            // 对端重连时复用原 Server 传输对象，仅重新挂接回调。
+            if (existing is BleGattTransport && existing.role == BtRole.SERVER) {
+                existing.onServerReconnected()
+            }
+            return
+        }
+        if (links.containsKey(address)) return
         val transport = BleGattTransport(ctx, config, BtRole.SERVER, device, serverManager)
         registerTransport(transport, address)
     }
@@ -238,11 +247,14 @@ class BluetoothClient internal constructor(
                             BtLog.warn("认证调度失败", t)
                         }
                     }
-                    is LinkState.Failed,
-                    is LinkState.Closed,
                     is LinkState.Disconnected -> {
+                        // Server 角色保留传输对象等待对端重连；Client 角色释放后由重连逻辑重建。
+                        if (transport.role == BtRole.CLIENT) pending.remove(address, transport)
+                    }
+                    is LinkState.Failed,
+                    is LinkState.Closed -> {
                         pending.remove(address, transport)
-                        if (state is LinkState.Failed || state is LinkState.Closed) links.remove(address, link)
+                        links.remove(address, link)
                     }
                     else -> Unit
                 }
@@ -250,6 +262,9 @@ class BluetoothClient internal constructor(
         })
         transport.start()
     }
+
+    /** 本端 GATT Server 调试统计（联调 JSON 使用）。 */
+    fun serverStats(): BtServerStats = serverManager?.stats() ?: BtServerStats()
 
     fun diagnostics(): BtDiagnostics {
         val ready = links.values.firstOrNull { it.isReady }
