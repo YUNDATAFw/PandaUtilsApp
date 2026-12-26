@@ -4,6 +4,7 @@ package cn.panda.utils.library.BluetoothUtils.transport
 
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattServer
 import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothGattService
@@ -273,6 +274,13 @@ class BleGattTransport internal constructor(
     }
 
     private fun onIncomingFrame(value: ByteArray) {
+        // Client 在 CCCD 订阅完成后发送控制帧；Server 据此确认对端已可接收 Notification。
+        // 该帧首字节 0xB1 不属于 BtFrame.VERSION，必须在进入 BtLink 前消费掉。
+        if (value.contentEquals(SUBSCRIBED_CONTROL_FRAME)) {
+            BtLog.info("收到对端 CCCD 订阅确认帧")
+            markCccdSubscribed()
+            return
+        }
         try {
             listener?.onFrame(value.copyOf())
         } catch (t: Throwable) {
@@ -343,33 +351,50 @@ class BleGattTransport internal constructor(
             override fun isRequiredServiceSupported(gatt: BluetoothGatt): Boolean =
                 this@ClientManager.isRequiredServiceSupported(gatt)
 
-            override fun initGatt(gatt: BluetoothGatt): java.util.Deque<Request> {
-                val notify = notifyCharacteristic
-                val write = writeCharacteristic
+            /**
+             * Server 角色由 Nordic `attachClientConnection()` 调用 `onServerReady(server)` 初始化，
+             * 不会走 `initGatt()`（后者只在 Client 服务发现完成后触发）。
+             * 此处的特征值实例与 `BluetoothGattServerCallback` 回调中的实例保持一致，
+             * 因此 Nordic 按对象标识索引的 `setWriteCallback` 才能命中。
+             */
+            override fun onServerReady(server: BluetoothGattServer) {
+                if (role != BtRole.SERVER) return
+                val service = server.getService(config.profile.serviceUuid) ?: run {
+                    BtLog.warn("GATT Server 未找到服务 ${config.profile.serviceUuid}")
+                    return
+                }
+                val write = service.getCharacteristic(config.profile.writeCharacteristic)
+                val notify = service.getCharacteristic(config.profile.notifyCharacteristic)
+                writeCharacteristic = write
+                notifyCharacteristic = notify
                 if (notify != null) {
-                    when (role) {
-                        BtRole.CLIENT -> setNotificationCallback(notify).with { _, data ->
-                            data.value?.let { onIncomingFrame(it) }
-                        }
-                        BtRole.SERVER -> {
-                            // 观察对端写入 CCCD 的订阅事件，只有订阅成功才进入 Ready。
-                            notify.getDescriptor(config.profile.cccdUuid)?.let { cccd ->
-                                setWriteCallback(cccd).with { _, data ->
-                                    val value = data.value
-                                    if (value != null &&
-                                        (value.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) ||
-                                            value.contentEquals(BluetoothGattDescriptor.ENABLE_INDICATION_VALUE))
-                                    ) {
-                                        markCccdSubscribed()
-                                    }
-                                }
+                    notify.getDescriptor(config.profile.cccdUuid)?.let { cccd ->
+                        setWriteCallback(cccd).with { _, data ->
+                            val value = data.value
+                            if (value != null &&
+                                (value.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) ||
+                                    value.contentEquals(BluetoothGattDescriptor.ENABLE_INDICATION_VALUE))
+                            ) {
+                                BtLog.info("对端已订阅 CCCD")
+                                markCccdSubscribed()
                             }
                         }
                     }
                 }
-                if (role == BtRole.SERVER && write != null) {
+                if (write != null) {
                     setWriteCallback(write).with { _, data ->
                         data.value?.let { onIncomingFrame(it) }
+                    }
+                }
+                BtLog.info("GATT Server 写/订阅回调已注册")
+            }
+
+            override fun initGatt(gatt: BluetoothGatt): java.util.Deque<Request> {
+                if (role == BtRole.CLIENT) {
+                    notifyCharacteristic?.let { notify ->
+                        setNotificationCallback(notify).with { _, data ->
+                            data.value?.let { onIncomingFrame(it) }
+                        }
                     }
                 }
                 return java.util.ArrayDeque()
@@ -406,8 +431,23 @@ class BleGattTransport internal constructor(
                                     currentMtu = negotiated
                                     listener?.onMtuChanged(negotiated)
                                 }
-                                markCccdSubscribed()
-                                op.complete()
+                                // CCCD 订阅完成后通知对端：避免 Server 端 CCCD 回调因特征实例不匹配而漏判。
+                                manager.performWrite(
+                                    bytes = SUBSCRIBED_CONTROL_FRAME,
+                                    timeoutMs = config.ackTimeoutMs,
+                                    onDone = {
+                                        markCccdSubscribed()
+                                        op.complete()
+                                    },
+                                    onFail = { status ->
+                                        op.fail(
+                                            BtError.InitFailed(
+                                                message = "Subscribed control write failed, status=$status",
+                                                gattStatus = status
+                                            )
+                                        )
+                                    }
+                                )
                             }
                             .fail { _, status ->
                                 val isAuthStatus = status == 8 || status == 137 || status == 134
@@ -457,6 +497,11 @@ class BleGattTransport internal constructor(
                 handleDisconnected()
             }
         }
+    }
+
+    companion object {
+        /** Client 完成 CCCD 订阅后发送的传输层控制帧（非 BtFrame，Server 消费后不交付业务层）。 */
+        internal val SUBSCRIBED_CONTROL_FRAME = byteArrayOf(0xB1.toByte(), 0x42, 0x54, 0x01)
     }
 }
 

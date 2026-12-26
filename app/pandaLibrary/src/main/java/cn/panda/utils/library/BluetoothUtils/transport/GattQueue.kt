@@ -151,8 +151,11 @@ class GattQueue @JvmOverloads constructor(
     private fun drain() {
         while (true) {
             val next = synchronized(lock) {
-                if (closed || active != null) {
-                    // 仍有未结算的异步操作：保持 draining 归属，由该操作的回调继续 drain。
+                if (closed) {
+                    draining = false
+                    null
+                } else if (active != null) {
+                    // 仍有未结算的异步操作：保持 draining=true，归属交给该操作的结算回调。
                     null
                 } else {
                     val e = queue.pollFirst()
@@ -192,18 +195,23 @@ class GattQueue @JvmOverloads constructor(
             } catch (t: Throwable) {
                 op.fail(BtError.Io(op.stage, "GATT operation ${op.name} failed", t))
             } finally {
-                synchronized(lock) {
+                val continueLoop = synchronized(lock) {
                     executing = false
                     if (active === next) {
                         if (activeFinished) {
-                            // 同步完成或回调已在执行块返回前结算，释放队首。
+                            // 同步完成或回调已在执行块返回前结算，释放队首并继续 drain。
                             active = null
+                            true
+                        } else {
+                            // 异步操作尚未结算：保留 active 与 draining=true，
+                            // 由 Nordic 回调或超时任务调用 onOperationFinished 继续 drain。
+                            false
                         }
-                        // 异步操作尚未结算：保留 active，由 Nordic 回调或超时任务唤醒；
-                        // 必须释放 draining，否则后续回调不会继续 drain 下一项。
-                        draining = false
+                    } else {
+                        true
                     }
                 }
+                if (!continueLoop) return
             }
             // 循环继续取下一项，避免同步完成时递归入栈。
         }
@@ -217,9 +225,12 @@ class GattQueue @JvmOverloads constructor(
             if (active !== entry) false
             else {
                 activeFinished = true
-                if (executing || draining) false else {
+                if (executing) false else {
                     active = null
-                    if (closed) false else {
+                    if (closed) {
+                        draining = false
+                        false
+                    } else {
                         draining = true
                         true
                     }

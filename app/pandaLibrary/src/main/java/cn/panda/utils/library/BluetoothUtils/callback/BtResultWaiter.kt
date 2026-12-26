@@ -27,14 +27,21 @@ class BtResultWaiter<T> {
         }
     }
 
-    /** [timeoutMs] <= 0 表示无限等待。 */
+    /** [timeoutMs] <= 0 表示无限等待；线程中断时恢复中断标记并返回 [BtError.Canceled]。 */
     @JvmOverloads
     fun awaitResult(timeoutMs: Long = 0L): BtResult<T> {
-        val done = if (timeoutMs <= 0L) {
-            latch.await()
-            true
-        } else {
-            latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+        val done = try {
+            if (timeoutMs <= 0L) {
+                latch.await()
+                true
+            } else {
+                latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+            }
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            val canceled = BtError.Canceled(message = "Result wait interrupted: ${e.message}")
+            complete(BtResult.failure(canceled))
+            return settled!!
         }
         if (!done) {
             val timeout = BtError.Timeout(

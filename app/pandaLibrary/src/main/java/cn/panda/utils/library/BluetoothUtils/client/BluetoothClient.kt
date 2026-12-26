@@ -216,14 +216,20 @@ class BluetoothClient internal constructor(
                     is LinkState.Authenticating -> if (useAuth && !closed.get()) {
                         try {
                             authExecutor.execute {
-                                val secret = config.authSecret ?: ""
-                                val result = BtAuthHandshake(
-                                    link = link,
-                                    config = config,
-                                    secret = secret,
-                                    initiator = transport.role == BtRole.CLIENT
-                                ).execute()
-                                if (result.isFailure) {
+                                try {
+                                    val secret = config.authSecret ?: ""
+                                    val result = BtAuthHandshake(
+                                        link = link,
+                                        config = config,
+                                        secret = secret,
+                                        initiator = transport.role == BtRole.CLIENT
+                                    ).execute()
+                                    if (result.isFailure) {
+                                        pending.remove(address, transport)
+                                        links.remove(address, link)
+                                    }
+                                } catch (t: Throwable) {
+                                    BtLog.warn("认证握手异常（已隔离）", t)
                                     pending.remove(address, transport)
                                     links.remove(address, link)
                                 }
