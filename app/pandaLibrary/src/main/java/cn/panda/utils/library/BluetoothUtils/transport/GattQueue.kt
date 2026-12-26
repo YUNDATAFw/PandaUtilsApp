@@ -19,10 +19,12 @@ import java.util.concurrent.atomic.AtomicLong
  * 因此所有操作必须经本队列串行执行：
  *
  * 1. **严格 FIFO**：前一个操作回调或超时后才出队下一个；
- * 2. **每 op 超时**：超时会让该 op 以 [BtError.Timeout] 终态，不阻塞队列；
- * 3. **迟到回调丢弃**：已超时/取消的 op 再调用 complete/fail 一律忽略；
- * 4. **异常兜底**：执行块抛异常自动以 [BtError.Io] 结束，队列不会卡死；
- * 5. **关闭即清空**：[close] 幂等，取消所有等待者。
+ * 2. **支持异步 GATT 回调**：执行块返回后操作保持 active，直到 Nordic 回调调用
+ *    complete/fail 或每 op 超时任务将其结算，不会因「未同步完成」误判为失败；
+ * 3. **每 op 超时**：超时会让该 op 以 [BtError.Timeout] 终态，不阻塞队列；
+ * 4. **迟到回调丢弃**：已超时/取消的 op 再调用 complete/fail 一律忽略；
+ * 5. **异常兜底**：执行块抛异常自动以 [BtError.Io] 结束，队列不会卡死；
+ * 6. **关闭即清空**：[close] 幂等，取消所有等待者。
  */
 class GattQueue @JvmOverloads constructor(
     val defaultTimeoutMs: Long = DEFAULT_TIMEOUT_MS,
@@ -150,7 +152,7 @@ class GattQueue @JvmOverloads constructor(
         while (true) {
             val next = synchronized(lock) {
                 if (closed || active != null) {
-                    draining = false
+                    // 仍有未结算的异步操作：保持 draining 归属，由该操作的回调继续 drain。
                     null
                 } else {
                     val e = queue.pollFirst()
@@ -193,21 +195,13 @@ class GattQueue @JvmOverloads constructor(
                 synchronized(lock) {
                     executing = false
                     if (active === next) {
-                        if (!activeFinished) {
-                            // 执行块返回却未调用 complete/fail：不能让队列永久挂住。
-                            activeFinished = true
-                            active = null
-                            next.waiter.complete(
-                                BtResult.failure(
-                                    BtError.Io(
-                                        op.stage,
-                                        "GATT operation ${op.name} returned without completing"
-                                    )
-                                )
-                            )
-                        } else {
+                        if (activeFinished) {
+                            // 同步完成或回调已在执行块返回前结算，释放队首。
                             active = null
                         }
+                        // 异步操作尚未结算：保留 active，由 Nordic 回调或超时任务唤醒；
+                        // 必须释放 draining，否则后续回调不会继续 drain 下一项。
+                        draining = false
                     }
                 }
             }

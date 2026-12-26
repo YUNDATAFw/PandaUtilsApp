@@ -66,6 +66,11 @@ class BleGattTransport internal constructor(
         Executors.newSingleThreadScheduledExecutor { r ->
             Thread(r, "bt-reconnect").apply { isDaemon = true }
         }
+    /** Nordic 回调运行在 handler 线程，MTU/CCCD 初始化必须异步派发，避免阻塞 GATT 回调。 */
+    private val initExecutor: ScheduledExecutorService =
+        Executors.newSingleThreadScheduledExecutor { r ->
+            Thread(r, "bt-gatt-init").apply { isDaemon = true }
+        }
 
     @Volatile
     private var state: LinkState = LinkState.Idle
@@ -193,6 +198,7 @@ class BleGattTransport internal constructor(
         serverManager?.detachObserver(serverObserver)
         queue.close()
         reconnectExecutor.shutdownNow()
+        initExecutor.shutdownNow()
         manager.close()
         updateState(LinkState.Closed)
         readyWaiter.complete(BtResult.failure(BtError.Closed()))
@@ -372,7 +378,7 @@ class BleGattTransport internal constructor(
             override fun onDeviceReady() {
                 updateState(LinkState.Initializing)
                 if (role == BtRole.CLIENT) {
-                    initializeClientLink()
+                    initExecutor.execute { initializeClientLink() }
                 } else {
                     BtLog.info("GATT Server 链路已就绪，等待对端订阅 CCCD")
                 }

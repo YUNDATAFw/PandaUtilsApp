@@ -89,6 +89,35 @@ class BtTransportQueueTest {
     }
 
     @Test
+    fun gattQueueSupportsNordicStyleAsyncCompletion() {
+        val queue = GattQueue(defaultTimeoutMs = 2_000L)
+        val caller = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+            Thread(r, "bt-queue-caller").apply { isDaemon = true }
+        }
+        val callback = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
+            Thread(r, "bt-queue-callback").apply { isDaemon = true }
+        }
+        try {
+            val future = caller.submit<BtResult<ByteArray>> {
+                queue.submit("async-init", timeoutMs = 1_000L) { op ->
+                    // 模拟 Nordic beginAtomicRequestQueue().enqueue()：回调稍后到达。
+                    callback.schedule({ op.complete(byteArrayOf(9)) }, 60L, TimeUnit.MILLISECONDS)
+                }
+            }
+            val result = future.get(2L, TimeUnit.SECONDS)
+            assertTrue(result.isSuccess)
+            assertArrayEquals(byteArrayOf(9), result.data)
+            assertEquals(0, queue.pendingCount)
+            // 后续操作仍按 FIFO 正常执行。
+            assertTrue(queue.submit("after") { it.complete(byteArrayOf(10)) }.isSuccess)
+        } finally {
+            queue.close()
+            caller.shutdownNow()
+            callback.shutdownNow()
+        }
+    }
+
+    @Test
     fun gattQueueIsolatesThrowingExecuteBlock() {
         val queue = GattQueue()
         try {
