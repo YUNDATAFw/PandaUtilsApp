@@ -15,6 +15,7 @@ import cn.panda.utils.library.BluetoothUtils.permission.BtPermissions
 import cn.panda.utils.library.BluetoothUtils.transport.BleGattServerManager
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -31,9 +32,19 @@ class BtScanner internal constructor(
     private val closed = AtomicBoolean(false)
     private val handler = Handler(Looper.getMainLooper())
     private val seen = ConcurrentHashMap<String, BtDevice>()
+    private val rawCounter = AtomicInteger(0)
+    private val rawSignatures = ConcurrentHashMap<String, AtomicInteger>()
+
+    /** 原始扫描回调计数（未过滤），用于定位「系统未回调」还是「过滤丢弃」。 */
+    val rawScanCount: Int get() = rawCounter.get()
+
+    /** 前若干种广播包特征及出现次数（不含 MAC），便于联调排障。 */
+    val rawScanSummary: String
+        get() = rawSignatures.entries.take(6).joinToString("; ") { "${it.key}x${it.value.get()}" }
 
     private val callback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
+            recordRaw(result)
             val device = parse(result) ?: return
             if (device.rssi < filter.minRssi) return
             seen[device.address] = device
@@ -115,12 +126,29 @@ class BtScanner internal constructor(
         }
     }
 
+    private fun recordRaw(result: ScanResult) {
+        rawCounter.incrementAndGet()
+        if (rawSignatures.size >= 12) return
+        val record = result.scanRecord
+        val uuids = record?.serviceUuids?.take(3)?.joinToString("+") { it.uuid.toString().take(8) } ?: "-"
+        val sparse = record?.manufacturerSpecificData
+        val mfg = if (sparse == null || sparse.size() == 0) {
+            "-"
+        } else {
+            (0 until minOf(sparse.size(), 3)).joinToString("+") {
+                "0x%04X:%dB".format(sparse.keyAt(it), sparse.valueAt(it).size)
+            }
+        }
+        val signature = "uuid=[$uuids],mfg=[$mfg]"
+        rawSignatures.computeIfAbsent(signature) { AtomicInteger(0) }.incrementAndGet()
+    }
+
     private fun parse(result: ScanResult): BtDevice? {
         val scanRecord = result.scanRecord ?: return null
         val serviceUuids = scanRecord.serviceUuids?.map { it.uuid }
         val serviceData = filter.serviceUuid?.let { scanRecord.getServiceData(android.os.ParcelUuid(it)) }
         if (!matchesService(serviceUuids, serviceData, filter.serviceUuid)) return null
-        val manufacturer = scanRecord.getManufacturerSpecificData(0xFFFF)
+        val manufacturer = scanRecord.getManufacturerSpecificData(BleGattServerManager.MANUFACTURER_ID)
         if (filter.appId != null) {
             if (manufacturer == null || manufacturer.size < 2) return null
             val appId = ((manufacturer[0].toInt() and 0xFF) shl 8) or (manufacturer[1].toInt() and 0xFF)

@@ -93,9 +93,11 @@ object BtDualDeviceTest {
             val linkResult: BtResult<BtLink> = client.awaitLink(25_000L)
             cases.add(runCase("link_arbitration_ready") {
                 linkInfo.put("discovered", discovered.get())
+                    .put("rawScans", scanner!!.rawScanCount)
+                    .put("rawSample", scanner!!.rawScanSummary)
                     .put("scanErrors", JSONArray(scanErrors.toList()))
                 if (linkResult.isFailure) {
-                    fail("awaitLink: ${linkResult.error}; discovered=${discovered.get()}, scanErrors=$scanErrors")
+                    fail("awaitLink: ${linkResult.error}; discovered=${discovered.get()}, rawScans=${scanner!!.rawScanCount}, rawSample=${scanner!!.rawScanSummary}, scanErrors=$scanErrors")
                 }
                 val ready = linkResult.getOrThrow()
                 link = ready

@@ -550,7 +550,7 @@ class BleGattServerManager internal constructor(
             val data = AdvertiseData.Builder()
                 .setIncludeDeviceName(false)
                 .addServiceUuid(ParcelUuid(config.profile.serviceUuid))
-                .addManufacturerData(DEFAULT_APP_ID, shortIdBytes(config.deviceId))
+                .addManufacturerData(MANUFACTURER_ID, shortIdBytes(config.deviceId))
                 .build()
             advertiseWaiter = BtResultWaiter()
             advertiser.startAdvertising(settings, data, advertiseCallback)
@@ -578,6 +578,9 @@ class BleGattServerManager internal constructor(
     }
 
     companion object {
+        /** BLE Manufacturer Specific Data 的 16-bit 标识（Bluetooth SIG 测试/自定义用途）。 */
+        const val MANUFACTURER_ID = 0xFFFF
+
         /** manufacturerData 中的 App 标识，用于扫描时快速过滤同 App 设备。 */
         const val DEFAULT_APP_ID = 0x5041 // "PA"
         const val SHORT_ID_BYTES = 3
