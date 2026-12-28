@@ -61,8 +61,10 @@ class BtLink internal constructor(
     @Volatile
     private var state: LinkState = LinkState.Idle
 
+    /** 对端设备 ID（认证握手阶段交换）。 */
     @Volatile
-    private var peerDeviceId: String? = null
+    var peerDeviceId: String? = null
+        private set
 
     @Volatile
     private var authRequired: Boolean = false
@@ -77,44 +79,62 @@ class BtLink internal constructor(
 
     private val closed = AtomicBoolean(false)
     private val callbacks = CopyOnWriteArrayList<BtCallback>()
-    private val engine = BtCallbackEngine(legacyCallback = object : BtCallback {
-        override fun onStateChanged(state: LinkState) {
-            for (cb in callbacks) {
-                try {
-                    cb.onStateChanged(state)
-                } catch (t: Throwable) {
-                    BtLog.warn("onStateChanged 回调抛异常（已隔离）", t)
+
+    /** 认证握手专用回调：认证控制帧只交给握手处理，不进入业务回调。 */
+    @Volatile
+    private var authMessageHandler: ((BtMessage) -> Unit)? = null
+
+    // 回调必须离开传输层线程：BLE/Nordic 回调可能跑在主线程，若用户在 onMessage 里同步 reply/send，
+    // 会在 GattQueue.awaitResult() 上阻塞主线程并卡死 Nordic 回调链路（ANR）。
+    private val callbackExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "bt-callback-${transport.peerAddress ?: "link"}").apply { isDaemon = true }
+    }
+    // 传输层回调（Android BLE/Nordic/GATT Server）可能跑在主线程；ACK/PING/文件 ACK 等
+    // 帧处理需要同步写 BLE 并等待 onNotificationSent，若留在回调线程会自锁并触发 ANR。
+    private val transportEventExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "bt-transport-event-${transport.peerAddress ?: "link"}").apply { isDaemon = true }
+    }
+    private val engine = BtCallbackEngine(
+        legacyCallback = object : BtCallback {
+            override fun onStateChanged(state: LinkState) {
+                for (cb in callbacks) {
+                    try {
+                        cb.onStateChanged(state)
+                    } catch (t: Throwable) {
+                        BtLog.warn("onStateChanged 回调抛异常（已隔离）", t)
+                    }
                 }
             }
-        }
-        override fun onMessage(msg: BtMessage) {
-            for (cb in callbacks) {
-                try {
-                    cb.onMessage(msg)
-                } catch (t: Throwable) {
-                    BtLog.warn("onMessage 回调抛异常（已隔离）", t)
+            override fun onMessage(msg: BtMessage) {
+                for (cb in callbacks) {
+                    try {
+                        cb.onMessage(msg)
+                    } catch (t: Throwable) {
+                        BtLog.warn("onMessage 回调抛异常（已隔离）", t)
+                    }
                 }
             }
-        }
-        override fun onError(error: BtError) {
-            for (cb in callbacks) {
-                try {
-                    cb.onError(error)
-                } catch (t: Throwable) {
-                    BtLog.warn("onError 回调抛异常（已隔离）", t)
+            override fun onError(error: BtError) {
+                for (cb in callbacks) {
+                    try {
+                        cb.onError(error)
+                    } catch (t: Throwable) {
+                        BtLog.warn("onError 回调抛异常（已隔离）", t)
+                    }
                 }
             }
-        }
-        override fun onCanceled() {
-            for (cb in callbacks) {
-                try {
-                    cb.onCanceled()
-                } catch (t: Throwable) {
-                    BtLog.warn("onCanceled 回调抛异常（已隔离）", t)
+            override fun onCanceled() {
+                for (cb in callbacks) {
+                    try {
+                        cb.onCanceled()
+                    } catch (t: Throwable) {
+                        BtLog.warn("onCanceled 回调抛异常（已隔离）", t)
+                    }
                 }
             }
-        }
-    })
+        },
+        callbackExecutor = callbackExecutor
+    )
     private val framer = MessageFramer()
     private val reassembler = Reassembler(config.maxMessageBytes, config.maxHeaderBytes)
     private val tickets = ConcurrentHashMap<Int, SendTicket>()
@@ -139,14 +159,34 @@ class BtLink internal constructor(
 
     init {
         transport.setListener(object : BtTransport.Listener {
-            override fun onStateChanged(state: LinkState) = handleState(state)
-            override fun onFrame(bytes: ByteArray) = handleFrame(bytes)
-            override fun onMtuChanged(mtu: Int) {
+            override fun onStateChanged(state: LinkState) = dispatchTransportEvent {
+                if (!closed.get()) handleState(state)
+            }
+            override fun onFrame(bytes: ByteArray) = dispatchTransportEvent {
+                if (!closed.get()) handleFrame(bytes)
+            }
+            override fun onMtuChanged(mtu: Int) = dispatchTransportEvent {
                 BtLog.info("MTU 更新为 $mtu")
                 engine.stateChanged(state)
             }
-            override fun onError(error: BtError) = recordError(error)
+            override fun onError(error: BtError) = dispatchTransportEvent {
+                if (!closed.get()) recordError(error)
+            }
         })
+    }
+
+    private fun dispatchTransportEvent(block: () -> Unit) {
+        try {
+            transportEventExecutor.execute {
+                try {
+                    block()
+                } catch (t: Throwable) {
+                    BtLog.warn("传输事件处理异常（已隔离）", t)
+                }
+            }
+        } catch (t: Throwable) {
+            BtLog.warn("传输事件调度失败（链路已关闭？）", t)
+        }
     }
 
     // ------------------------------------------------------------ 回调与状态
@@ -162,7 +202,36 @@ class BtLink internal constructor(
     fun awaitReady(timeoutMs: Long = BtTransport.DEFAULT_READY_TIMEOUT_MS): BtResult<Unit> {
         if (isReady) return BtResult.success(Unit)
         if (closed.get()) return BtResult.failure(BtError.Closed())
-        return transport.awaitReady(timeoutMs)
+        val deadline = if (timeoutMs > 0L) System.currentTimeMillis() + timeoutMs else Long.MAX_VALUE
+        // 传输层 Ready 事件经 transportEventExecutor 异步同步到 BtLink 状态机；
+        // 必须等到本链路自身进入 Ready（认证模式还需认证完成），否则紧接着的 send 会误报未就绪。
+        val remaining = if (timeoutMs > 0L) (deadline - System.currentTimeMillis()).coerceAtLeast(1L) else timeoutMs
+        val transportResult = transport.awaitReady(remaining)
+        if (transportResult.isFailure && !transport.isReady) return transportResult
+        while (true) {
+            if (isReady) return BtResult.success(Unit)
+            if (closed.get()) return BtResult.failure(BtError.Closed())
+            when (val s = state) {
+                is LinkState.Failed -> return BtResult.failure(s.error)
+                is LinkState.Closed -> return BtResult.failure(BtError.Closed())
+                else -> Unit
+            }
+            if (System.currentTimeMillis() >= deadline) {
+                return BtResult.failure(
+                    BtError.Timeout(
+                        stage = BtStage.INIT,
+                        message = "Link ready timed out after ${timeoutMs}ms (state=$state)",
+                        elapsedMs = timeoutMs
+                    )
+                )
+            }
+            try {
+                Thread.sleep(3L)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return BtResult.failure(BtError.Canceled())
+            }
+        }
     }
 
     fun diagnostics(): BtDiagnostics = BtDiagnostics(
@@ -179,6 +248,10 @@ class BtLink internal constructor(
     /** 设置对端自称的设备 ID（由发现/Device Info 特征填充）。 */
     internal fun setPeerDeviceId(id: String?) {
         peerDeviceId = id
+    }
+
+    internal fun setAuthMessageHandler(handler: ((BtMessage) -> Unit)?) {
+        authMessageHandler = handler
     }
 
     private fun handleState(next: LinkState) {
@@ -210,10 +283,16 @@ class BtLink internal constructor(
     }
 
     internal fun failAuthentication(error: BtError) {
+        failLink(error)
+    }
+
+    /** 将链路置为失败终态并释放底层连接与线程资源（认证失败/心跳超时/设备下线等）。 */
+    private fun failLink(error: BtError) {
         if (closed.get()) return
         state = LinkState.Failed(error)
         engine.stateChanged(state)
         handleTerminalFailure(error)
+        close()
     }
 
     internal fun sendAuthFrame(type: Int, payload: ByteArray, timeoutMs: Long): SendTicket {
@@ -473,6 +552,12 @@ class BtLink internal constructor(
     private fun prepareFrames(request: BtSendRequest, msgId: Int): List<BtFrame> {
         val body = request.body
         val raw = body.toBytes()
+        if (raw.size > config.maxMessageBytes) {
+            throw BtError.Protocol(
+                BtStage.SEND,
+                "Payload ${raw.size}B exceeds maxMessageBytes=${config.maxMessageBytes}"
+            )
+        }
         // 默认 MTU 23（ATT 20B）下固定帧头已占 15B，仅留 5B 给 Header+载荷；
         // 压缩元数据需约 7B，此时自动退回不压缩以保证可发送。
         val headerBudget = MessageFramer.maxFrameBytesForMtu(transport.mtu) - BtFrame.MIN_FRAME_SIZE
@@ -497,6 +582,10 @@ class BtLink internal constructor(
             payload = interceptor.onSend(ctx)
             flags = ctx.flags
         }
+        BtLog.info(
+            "编码 msgId=$msgId type=${request.type} flags=0x${flags.toString(16)} " +
+                "payload=${payload.size}B needAck=${request.needAck} auth=${authInterceptor != null}"
+        )
 
         val meta = BtHeaderMeta(
             contentType = body.contentType.code,
@@ -623,6 +712,22 @@ class BtLink internal constructor(
         var payload = reassembled.payload
         val headers = reassembled.header.headers.toMutableMap()
         var flags = reassembled.flags
+        BtLog.info(
+            "收帧 msgId=$msgId type=${reassembled.type} flags=0x${reassembled.flags.toString(16)} " +
+                "payload=${payload.size}B auth=${authInterceptor != null} headers=${headers.keys}"
+        )
+        val encrypted = (flags and BtFrame.Flags.ENCRYPTED) != 0
+        if (encrypted && authInterceptor == null && !BtCryptoInterceptor.isAuthControl(headers)) {
+            // 认证握手 DONE 由握手线程异步安装会话密钥；紧随 DONE 到达的首条加密业务消息
+            // 可能先被传输事件线程处理，此时必须等待密钥安装，不能把密文当明文交付业务层。
+            val interceptor = awaitAuthInterceptor()
+            if (interceptor == null) {
+                val error = BtError.AuthFailed("加密消息到达时会话密钥尚未安装 msgId=$msgId")
+                recordError(error)
+                sendControl(BtFrame.Type.NACK, msgId)
+                return
+            }
+        }
         try {
             val interceptors = (config.interceptors + listOfNotNull(authInterceptor)).asReversed()
             for (interceptor in interceptors) {
@@ -641,6 +746,7 @@ class BtLink internal constructor(
             val compressed = (flags and BtFrame.Flags.COMPRESSED) != 0 ||
                 reassembled.header.meta.contentEncoding == 1
             payload = CompressorAdapter.decode(payload, compressed, config.maxMessageBytes)
+            BtLog.info("解码完成 msgId=$msgId flags=0x${flags.toString(16)} payload=${payload.size}B")
         } catch (e: BtError) {
             recordError(e)
             sendControl(BtFrame.Type.NACK, msgId)
@@ -665,6 +771,10 @@ class BtLink internal constructor(
         if ((flags and BtFrame.Flags.NEED_ACK) != 0) {
             sendControl(BtFrame.Type.ACK, msgId, ackPayload(msgId))
         }
+        if (BtCryptoInterceptor.isAuthControl(headers)) {
+            authMessageHandler?.invoke(msg)
+            return
+        }
         reassembled.replyTo?.let { replyId ->
             replyWaiters.remove(replyId)?.complete(BtResult.success(msg))
         }
@@ -673,6 +783,24 @@ class BtLink internal constructor(
 
     private fun ackPayload(msgId: Int): ByteArray =
         ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN).putInt(msgId).array()
+
+    /** 在传输事件线程上短等认证握手安装会话密钥（正常只需几毫秒）。 */
+    private fun awaitAuthInterceptor(timeoutMs: Long = 3_000L): BtInterceptor? {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (true) {
+            authInterceptor?.let { return it }
+            if (closed.get()) return null
+            if (state is LinkState.Failed || state is LinkState.Closed) return null
+            if (!authRequired) return null
+            if (System.currentTimeMillis() >= deadline) return null
+            try {
+                Thread.sleep(5L)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return null
+            }
+        }
+    }
 
     // ------------------------------------------------------------ 生命周期
 
@@ -701,6 +829,8 @@ class BtLink internal constructor(
         state = LinkState.Closed
         engine.stateChanged(LinkState.Closed)
         engine.complete()
+        callbackExecutor.shutdown()
+        transportEventExecutor.shutdown()
     }
 
     private fun cancelPending(error: BtError) {
@@ -722,4 +852,5 @@ class BtLink internal constructor(
             if (id != 0) return id
         }
     }
+
 }

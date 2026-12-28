@@ -75,7 +75,8 @@ class BleGattTransport internal constructor(
 ) : BtTransport {
 
     private val queue = GattQueue(config.ackTimeoutMs)
-    private val readyWaiter = BtResultWaiter<Unit>()
+    @Volatile
+    private var readyWaiter = BtResultWaiter<Unit>()
     private val closed = AtomicBoolean(false)
 
     /** 仅 Client 角色需要 Nordic BleManager；Server 角色完全走原生 GATT Server 回调。 */
@@ -145,6 +146,8 @@ class BleGattTransport internal constructor(
     override fun start() {
         if (closed.get() || state != LinkState.Idle) return
         explicitDisconnect.set(false)
+        // 新连接/重连使用新的等待器，避免断线后 awaitReady() 返回旧的成功结果。
+        readyWaiter = BtResultWaiter()
         updateState(LinkState.Connecting)
         when (role) {
             BtRole.CLIENT -> {
@@ -179,9 +182,12 @@ class BleGattTransport internal constructor(
     internal fun onServerReconnected() {
         if (closed.get() || role != BtRole.SERVER) return
         if (state.isTerminal) return
-        if (state !is LinkState.Connecting && state !is LinkState.Ready) {
-            updateState(LinkState.Connecting)
+        cccdSubscribed = false
+        readyWaiter = BtResultWaiter()
+        synchronized(this) {
+            if (!state.isTerminal) state = LinkState.Connecting
         }
+        listener?.onStateChanged(LinkState.Connecting)
         BtLog.info("对端重新接入 GATT Server: ${BtLog.redact(device.address)}")
         attachToServerConnection()
     }
@@ -277,6 +283,8 @@ class BleGattTransport internal constructor(
             manager?.disconnect()?.enqueue()
         } else {
             serverManager?.unregisterTransport(device.address, serverCallback)
+            // 必须真正断开 GATT 连接，否则对端收不到断开回调且仍可继续写入。
+            serverManager?.disconnect(device.address)
         }
         handleDisconnected()
     }
@@ -285,10 +293,15 @@ class BleGattTransport internal constructor(
         if (!closed.compareAndSet(false, true)) return
         if (role == BtRole.SERVER) {
             serverManager?.unregisterTransport(device.address, serverCallback)
+            // 主动 cancelConnection：通知对端断链并释放本端连接槽位。
+            serverManager?.disconnect(device.address)
         }
         queue.close()
         reconnectExecutor.shutdownNow()
         initExecutor.shutdownNow()
+        if (role == BtRole.CLIENT) {
+            runCatching { manager?.disconnect()?.enqueue() }
+        }
         manager?.close()
         updateState(LinkState.Closed)
         readyWaiter.complete(BtResult.failure(BtError.Closed()))
@@ -322,6 +335,9 @@ class BleGattTransport internal constructor(
     }
 
     private fun markCccdSubscribed() {
+        if (closed.get()) return
+        val current = state
+        if (current.isTerminal || current is LinkState.Disconnected || current is LinkState.Idle) return
         if (cccdSubscribed) return
         cccdSubscribed = true
         reconnectAttempts.set(0)
@@ -330,15 +346,26 @@ class BleGattTransport internal constructor(
 
     private fun handleDisconnected() {
         if (closed.get()) return
+        val current = synchronized(this) { state }
+        if (current.isTerminal || current is LinkState.Disconnected) return
         queue.cancelAll(BtError.InvalidState("BLE link disconnected"))
         cccdSubscribed = false
         val attempt = reconnectAttempts.getAndIncrement()
         val backoff = config.retryPolicy.backoffMs(attempt + 1)
-        synchronized(this) {
-            if (state.isTerminal || state is LinkState.Disconnected) return
-            state = LinkState.Disconnected(backoffMs = backoff)
+        val disconnected = LinkState.Disconnected(backoffMs = backoff)
+        val transitioned = synchronized(this) {
+            if (state.isTerminal || state is LinkState.Disconnected) {
+                false
+            } else {
+                state = disconnected
+                true
+            }
         }
-        listener?.onStateChanged(state)
+        if (!transitioned) return
+        // 旧 readyWaiter 可能仍持有上一次 Ready 成功结果；断线后必须失效。
+        readyWaiter.complete(BtResult.failure(BtError.ConnectionFailed("BLE link disconnected", recoverable = true)))
+        readyWaiter = BtResultWaiter()
+        listener?.onStateChanged(disconnected)
         // Server 角色由对端重新发起连接驱动，不主动重连；等待下一次 onDeviceConnectedToServer。
         if (role == BtRole.SERVER) return
         if (explicitDisconnect.get() || !config.autoReconnect || !config.retryPolicy.shouldRetry(
@@ -629,6 +656,7 @@ class BleGattServerManager internal constructor(
                 connections.remove(device.address)
                 subscribed.remove(device.address)
                 mtus.remove(device.address)
+                pendingNotifications.remove(device.address)?.invoke(BluetoothGatt.GATT_FAILURE)
                 transports[device.address]?.onServerConnectionLost(device)
                 BtLog.info("GATT Server 对端已断开: ${BtLog.redact(device.address)}, status=$status")
                 for (o in observers) {
@@ -864,6 +892,17 @@ class BleGattServerManager internal constructor(
 
     fun mtuFor(address: String): Int = mtus[address] ?: 23
 
+    /** 主动断开某个已接入的 GATT 客户端（用于超过最大连接数时拒绝接入）。 */
+    fun disconnect(address: String) {
+        val device = connections[address] ?: return
+        try {
+            gattServer?.cancelConnection(device)
+        } catch (t: Throwable) {
+            lastError = "cancelConnection: ${t.javaClass.simpleName}: ${t.message}"
+            BtLog.warn("GATT Server 断开连接失败", t)
+        }
+    }
+
     /** 向指定设备发送 Notification（经原生 BluetoothGattServer，API 33+ 传值版本）。 */
     fun sendNotification(
         address: String,
@@ -887,6 +926,7 @@ class BleGattServerManager internal constructor(
                 server.notifyCharacteristicChanged(device, characteristic, false, bytes) == 0
             } else {
                 characteristic.value = bytes
+                @Suppress("DEPRECATION")
                 server.notifyCharacteristicChanged(device, characteristic, false)
             }
         } catch (t: Throwable) {
@@ -895,7 +935,8 @@ class BleGattServerManager internal constructor(
             false
         }
         if (!ok) {
-            if (pendingNotifications.remove(address, callback)) onFail(-1)
+            pendingNotifications.remove(address, callback)
+            onFail(-1)
         }
     }
 
@@ -920,6 +961,7 @@ class BleGattServerManager internal constructor(
             val ready = serviceWaiter.awaitResult(1_500L)
             if (ready.isFailure) {
                 BtLog.warn("等待 GATT 服务添加超时/失败: ${ready.error}")
+                return ready
             }
         }
         val advertiser = BtPermissions.adapter(
@@ -941,9 +983,11 @@ class BleGattServerManager internal constructor(
                 .addManufacturerData(MANUFACTURER_ID, advertiseManufacturerData(config.deviceId))
                 .build()
             advertiseWaiter = BtResultWaiter()
-            advertiser.startAdvertising(settings, data, advertiseCallback)
             advertising = true
-            advertiseWaiter.awaitResult(1_500L)
+            advertiser.startAdvertising(settings, data, advertiseCallback)
+            val result = advertiseWaiter.awaitResult(1_500L)
+            if (result.isFailure) advertising = false
+            result
         } catch (t: Throwable) {
             advertising = false
             BtResult.failure(BtError.Unsupported(message = "Start advertising failed: ${t.message}"))
@@ -1016,6 +1060,7 @@ class BleGattServerManager internal constructor(
         }
 
         /** 广播载荷：[appId:2][shortDeviceId:3]，与 BtScanner.parse 的解析约定一致。 */
+        @JvmStatic
         fun advertiseManufacturerData(deviceId: String): ByteArray =
             byteArrayOf(
                 (DEFAULT_APP_ID ushr 8).toByte(),

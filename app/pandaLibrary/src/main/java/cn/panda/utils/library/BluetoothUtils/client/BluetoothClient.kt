@@ -171,14 +171,28 @@ class BluetoothClient internal constructor(
         val ctx = config.context ?: return
         val address = device.address
         val existing = pending[address]
-        if (existing != null) {
+        if (existing is BleGattTransport && existing.role == BtRole.SERVER) {
             // 对端重连时复用原 Server 传输对象，仅重新挂接回调。
-            if (existing is BleGattTransport && existing.role == BtRole.SERVER) {
-                existing.onServerReconnected()
-            }
+            existing.onServerReconnected()
             return
         }
-        if (links.containsKey(address)) return
+        // Android 在本端作为 GATT Client 连上对端时，也会对本端 BluetoothGattServer
+        // 回调 onConnectionStateChange(CONNECTED)（同一 ACL 产生的伪 Server 连接）。
+        // 若本端正持有/已建立到该地址的 Client 链路，必须忽略该回调，否则会误关
+        // 正在建立的 Client 并创建一条永远等不到认证的幽灵 Server 链路。
+        if (existing != null && existing.role == BtRole.CLIENT) {
+            BtLog.info("忽略本端 Client 连接产生的伪 GATT Server 连接回调: ${BtLog.redact(address)}")
+            return
+        }
+        val existingLink = links[address]
+        if (existingLink != null && existingLink.localRole == BtRole.CLIENT) {
+            BtLog.info("已存在 Client 链路，忽略重复 Server 接入: ${BtLog.redact(address)}")
+            return
+        }
+        if (existing != null || existingLink != null) {
+            BtLog.info("已有 Server 链路/传输，忽略重复接入: ${BtLog.redact(address)}")
+            return
+        }
         val transport = BleGattTransport(ctx, config, BtRole.SERVER, device, serverManager)
         registerTransport(transport, address)
     }
@@ -200,15 +214,18 @@ class BluetoothClient internal constructor(
      * 确定性仲裁：deviceId 派生的 24-bit 短 ID 小者只广播，大者只发起。
      * 广播未携带短 ID 时退回本机蓝牙地址比较；仍不可得则由较大者发起并依赖链路去重。
      */
-    internal fun shouldInitiate(device: BtDevice): Boolean {
+    internal fun shouldInitiate(device: BtDevice): Boolean =
+        shouldInitiateAddress(device.address, device.shortDeviceId)
+
+    private fun shouldInitiateAddress(address: String, remoteShortId: String? = null): Boolean {
+        val short = remoteShortId ?: knownDevices[address]?.shortDeviceId
         val localShortId = BleGattServerManager.shortIdHex(config.deviceId)
-        val remoteShortId = device.shortDeviceId
-        if (remoteShortId != null && remoteShortId.length == 6) {
-            return localShortId.compareTo(remoteShortId.uppercase(), ignoreCase = true) > 0
+        if (short != null && short.length == 6) {
+            return localShortId.compareTo(short.uppercase(), ignoreCase = true) > 0
         }
         val localAddress = config.context?.let { BtPermissions.adapter(it)?.address }
         if (localAddress != null && localAddress != "02:00:00:00:00:00") {
-            return localAddress.compareTo(device.address, ignoreCase = true) > 0
+            return localAddress.compareTo(address, ignoreCase = true) > 0
         }
         return true
     }
@@ -221,7 +238,10 @@ class BluetoothClient internal constructor(
         link.addCallback(object : BtCallback {
             override fun onStateChanged(state: LinkState) {
                 when (state) {
-                    is LinkState.Ready -> pending.remove(address, transport)
+                    is LinkState.Ready -> {
+                        // Server 角色保留传输对象：断线后对端重连会复用同一 transport 重新挂接回调。
+                        if (transport.role == BtRole.CLIENT) pending.remove(address, transport)
+                    }
                     is LinkState.Authenticating -> if (useAuth && !closed.get()) {
                         try {
                             authExecutor.execute {

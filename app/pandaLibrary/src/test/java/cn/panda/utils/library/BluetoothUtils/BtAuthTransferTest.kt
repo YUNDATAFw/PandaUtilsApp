@@ -9,6 +9,8 @@ import cn.panda.utils.library.BluetoothUtils.message.BtFrame
 import cn.panda.utils.library.BluetoothUtils.model.AuthMode
 import cn.panda.utils.library.BluetoothUtils.model.BtError
 import cn.panda.utils.library.BluetoothUtils.model.BtStage
+import cn.panda.utils.library.BluetoothUtils.payload.BtBody
+import cn.panda.utils.library.BluetoothUtils.payload.BtSendRequest
 import cn.panda.utils.library.BluetoothUtils.payload.BtTransferInfo
 import cn.panda.utils.library.BluetoothUtils.transport.FakeBtNetwork
 import cn.panda.utils.library.BluetoothUtils.transport.FakeBtTransport
@@ -175,15 +177,46 @@ class BtAuthTransferTest {
         st.start()
         val initResult = AtomicReference<cn.panda.utils.library.BluetoothUtils.model.BtResult<Unit>>()
         val respResult = AtomicReference<cn.panda.utils.library.BluetoothUtils.model.BtResult<Unit>>()
-        val t1 = Thread { initResult.set(BtAuthHandshake(client, cc, "111111", true, 1_500).execute()) }
-        val t2 = Thread { respResult.set(BtAuthHandshake(server, sc, "999999", false, 1_500).execute()) }
+        val startedAt = System.currentTimeMillis()
+        // 故意给很长的握手超时：验证 PSK 不一致时双方靠 AUTH_FAIL 快速失败，而不是等超时。
+        val t1 = Thread { initResult.set(BtAuthHandshake(client, cc, "111111", true, 5_000).execute()) }
+        val t2 = Thread { respResult.set(BtAuthHandshake(server, sc, "999999", false, 5_000).execute()) }
         t1.start()
         t2.start()
         t1.join(4_000)
         t2.join(4_000)
+        val elapsed = System.currentTimeMillis() - startedAt
+        assertFalse("initiator still running", t1.isAlive)
+        assertFalse("responder still running", t2.isAlive)
+        assertTrue("elapsed should be fast, was ${elapsed}ms", elapsed < 2_000)
         assertEquals(true, initResult.get()?.error is BtError.AuthFailed)
+        assertEquals(true, respResult.get()?.error is BtError.AuthFailed)
+        assertTrue(respResult.get()?.error?.message?.contains("对端认证失败") == true)
         client.close()
         server.close()
+        network.shutdown()
+    }
+
+    @Test
+    fun authTimeoutFailsLinkInsteadOfLeavingItHanging() {
+        val network = FakeBtNetwork().apply {
+            mtu = 185
+            deliverFrames = false
+        }
+        val ct = FakeBtTransport(cn.panda.utils.library.BluetoothUtils.model.BtRole.CLIENT, "02:00:00:00:00:01", network)
+        val st = FakeBtTransport(cn.panda.utils.library.BluetoothUtils.model.BtRole.SERVER, "02:00:00:00:00:02", network)
+        val cc = config("client-device-id", authMode = AuthMode.PRE_SHARED_KEY, secret = "111111")
+        val client = BtLink(ct, cc)
+        client.requireAuthentication()
+        ct.start()
+        st.start()
+        val result = BtAuthHandshake(client, cc, "111111", true, 300).execute()
+        assertEquals(true, result.error is BtError.Timeout)
+        assertTrue("link should be terminal", client.currentState is cn.panda.utils.library.BluetoothUtils.model.LinkState.Failed ||
+            client.currentState is cn.panda.utils.library.BluetoothUtils.model.LinkState.Closed)
+        assertTrue(client.isClosed)
+        client.close()
+        st.close()
         network.shutdown()
     }
 
@@ -215,6 +248,8 @@ class BtAuthTransferTest {
         )
         ct.start()
         st.start()
+        assertTrue(client.awaitReady(1_000).isSuccess)
+        assertTrue(server.awaitReady(1_000).isSuccess)
 
         val transfer = client.sendFile(source)
         val result = transfer.awaitResult(6_000)
@@ -250,6 +285,8 @@ class BtAuthTransferTest {
         }
         ct.start()
         st.start()
+        assertTrue(client.awaitReady(1_000).isSuccess)
+        assertTrue(server.awaitReady(1_000).isSuccess)
 
         val transfer = client.sendFile(source)
         transfer.cancel()

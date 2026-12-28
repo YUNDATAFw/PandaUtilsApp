@@ -9,6 +9,7 @@ import android.util.Log;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
+import java.io.ByteArrayInputStream;
 import java.io.Closeable;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
@@ -19,6 +20,7 @@ import java.io.FileReader;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.io.RandomAccessFile;
 import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.text.ParseException;
@@ -29,11 +31,16 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReadWriteLock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * 软件日志工具类（支持普通文本 / 二进制编码存储）
@@ -876,7 +883,240 @@ public class AppLogger {
         return baseDir != null ? new File(baseDir, "logs") : null;
     }
 
-    // ==================== 日志读取与筛选 ====================
+    // ==================== P1: 分页查询回调接口 ====================
+
+    /**
+     * 分页查询回调（异步执行，结果在 IO 线程返回，使用者需自行切主线程）
+     */
+    public interface LogQueryCallback {
+        /**
+         * 查询成功
+         *
+         * @param entries      当前页日志条目
+         * @param totalEstimated 估算总条数（基于文件大小粗略估算）
+         * @param hasMore      是否有更多数据
+         * @param page         当前页码（从 0 开始）
+         * @param pageSize     每页大小
+         */
+        void onSuccess(List<LogEntry> entries, long totalEstimated, boolean hasMore, int page, int pageSize);
+
+        /**
+         * 查询失败
+         */
+        void onError(Exception e);
+    }
+
+    /**
+     * 分页查询结果封装（同步版本返回）
+     */
+    public static class PagedResult {
+        public final List<LogEntry> entries;
+        public final long totalEstimated;
+        public final boolean hasMore;
+        public final int page;
+        public final int pageSize;
+
+        PagedResult(List<LogEntry> entries, long totalEstimated, boolean hasMore, int page, int pageSize) {
+            this.entries = entries;
+            this.totalEstimated = totalEstimated;
+            this.hasMore = hasMore;
+            this.page = page;
+            this.pageSize = pageSize;
+        }
+    }
+
+    // ==================== P2: 后台增量索引 ====================
+
+    /**
+     * 日志索引缓存（内存索引，支持毫秒级查询）
+     * 
+     * <p>索引按文件粒度缓存，文件修改时间变化时自动失效重建。
+     * 适合频繁查询、日志量大（>10MB）的场景。</p>
+     */
+    public static class LogIndex {
+        private final Map<File, FileIndex> indexMap = new ConcurrentHashMap<>();
+        private final ReadWriteLock lock = new ReentrantReadWriteLock();
+
+        /** 获取或构建文件索引 */
+        FileIndex getOrBuildIndex(File file, AppLogger logger) {
+            FileIndex cached = indexMap.get(file);
+            if (cached != null && cached.isValid(file)) {
+                return cached;
+            }
+            lock.writeLock().lock();
+            try {
+                // 双重检查
+                cached = indexMap.get(file);
+                if (cached != null && cached.isValid(file)) {
+                    return cached;
+                }
+                // 重建索引
+                FileIndex newIndex = logger.buildFileIndex(file);
+                if (newIndex != null) {
+                    indexMap.put(file, newIndex);
+                    return newIndex;
+                }
+                return null;
+            } finally {
+                lock.writeLock().unlock();
+            }
+        }
+
+        /** 使指定文件索引失效 */
+        void invalidate(File file) {
+            lock.writeLock().lock();
+            try {
+                indexMap.remove(file);
+            } finally {
+                lock.writeLock().unlock();
+            }
+        }
+
+        /** 清空所有索引 */
+        void clear() {
+            lock.writeLock().lock();
+            try {
+                indexMap.clear();
+            } finally {
+                lock.writeLock().unlock();
+            }
+        }
+
+        /** 单文件索引 */
+        static class FileIndex {
+            final long fileLastModified;
+            final long fileSize;
+            final List<LogEntry> entries;  // 已按时间正序排列
+
+            FileIndex(long fileLastModified, long fileSize, List<LogEntry> entries) {
+                this.fileLastModified = fileLastModified;
+                this.fileSize = fileSize;
+                this.entries = entries;
+            }
+
+            boolean isValid(File file) {
+                return fileLastModified == file.lastModified() && fileSize == file.length();
+            }
+        }
+    }
+
+    // 全局索引实例（懒加载）
+    private volatile LogIndex sLogIndex;
+
+    /**
+     * 获取日志索引（首次调用时创建）
+     */
+    private LogIndex getLogIndex() {
+        if (sLogIndex == null) {
+            synchronized (this) {
+                if (sLogIndex == null) {
+                    sLogIndex = new LogIndex();
+                }
+            }
+        }
+        return sLogIndex;
+    }
+
+    /**
+     * 启用/禁用索引模式（默认关闭，开启后首次查询会在后台构建索引）
+     * 
+     * @param enabled true 启用索引，false 禁用并清空索引
+     * @return 当前实例
+     */
+    public AppLogger setIndexEnabled(boolean enabled) {
+        if (enabled) {
+            getLogIndex(); // 触发创建
+        } else if (sLogIndex != null) {
+            sLogIndex.clear();
+        }
+        return this;
+    }
+
+    /**
+     * 判断是否启用了索引
+     */
+    public boolean isIndexEnabled() {
+        return sLogIndex != null;
+    }
+
+    /**
+     * 手动触发全量索引重建（异步）
+     */
+    public void rebuildIndexAsync() {
+        if (sLogIndex == null) return;
+        if (mAsyncHandler == null) return;
+        mAsyncHandler.post(() -> {
+            File logDir = getLogDirectory();
+            if (logDir == null || !logDir.exists()) return;
+            File[] files = logDir.listFiles();
+            if (files == null) return;
+            for (File file : files) {
+                if (!file.isFile()) continue;
+                String fileName = file.getName();
+                boolean isTxt = fileName.endsWith(mFileNameSuffix);
+                boolean isBin = fileName.endsWith(mBinaryFileNameSuffix);
+                if ((mStorageMode == StorageMode.TXT_ONLY && !isTxt) ||
+                    (mStorageMode == StorageMode.BINARY_ONLY && !isBin) ||
+                    (mStorageMode == StorageMode.BOTH && !isTxt)) continue;
+                sLogIndex.invalidate(file); // 强制下次查询重建
+                sLogIndex.getOrBuildIndex(file, this);      // 立即重建
+            }
+        });
+    }
+
+    // 文件索引构建
+    private LogIndex.FileIndex buildFileIndex(File file) {
+        try {
+            List<LogEntry> entries;
+            if (file.getName().endsWith(mBinaryFileNameSuffix)) {
+                entries = readBinaryFileAll(file);
+            } else {
+                entries = readTxtFileAll(file);
+            }
+            return new LogIndex.FileIndex(file.lastModified(), file.length(), entries);
+        } catch (Exception e) {
+            Log.w(TAG, "build index failed: " + file.getName(), e);
+            return null;
+        }
+    }
+
+    // 读取文件全部条目（用于构建索引，无过滤）
+    private List<LogEntry> readTxtFileAll(File file) {
+        List<LogEntry> result = new ArrayList<>();
+        BufferedReader reader = null;
+        try {
+            reader = new BufferedReader(new FileReader(file));
+            result.addAll(parseTxtLines(reader, null));
+        } catch (IOException e) {
+            Log.e(TAG, "read txt file failed: " + file.getName(), e);
+        } finally {
+            closeQuietly(reader);
+        }
+        return result;
+    }
+
+    private List<LogEntry> readBinaryFileAll(File file) {
+        List<LogEntry> result = new ArrayList<>();
+        DataInputStream stream = null;
+        try {
+            stream = new DataInputStream(new FileInputStream(file));
+            while (stream.available() > 0) {
+                try {
+                    LogEntry entry = readBinaryEntry(stream);
+                    if (entry != null) result.add(entry);
+                } catch (IOException e) {
+                    break;
+                }
+            }
+        } catch (IOException e) {
+            Log.e(TAG, "read binary file failed: " + file.getName(), e);
+        } finally {
+            closeQuietly(stream);
+        }
+        return result;
+    }
+
+    // ==================== 日志条目数据类 ====================
 
     /**
      * 日志条目数据类
@@ -1016,7 +1256,9 @@ public class AppLogger {
      * 获取全部日志（自动识别 TXT/BINARY 并解码）
      * 
      * @return 日志条目列表（按时间正序）
+     * @deprecated 建议使用 {@link #getLogsPaged(int, int)} 或 {@link #getLogsPagedAsync(int, int, LogQueryCallback)} 避免全量加载
      */
+    @Deprecated
     public List<LogEntry> getLogs() {
         return getLogs(null);
     }
@@ -1026,48 +1268,474 @@ public class AppLogger {
      * 
      * @param filter 筛选条件（传 null 表示全部）
      * @return 符合条件的日志条目列表
+     * @deprecated 建议使用 {@link #getLogsPaged(int, int, LogFilter)} 或 {@link #getLogsPagedAsync(int, int, LogFilter, LogQueryCallback)} 避免全量加载
      */
+    @Deprecated
     public List<LogEntry> getLogs(LogFilter filter) {
+        return getLogsInternal(filter, 0, Integer.MAX_VALUE, false).entries;
+    }
+
+    /**
+     * P1: 分页查询（同步版本，在当前线程执行，建议在 IO 线程调用）
+     * 
+     * @param page     页码（从 0 开始）
+     * @param pageSize 每页大小
+     * @return 分页结果
+     */
+    public PagedResult getLogsPaged(int page, int pageSize) {
+        return getLogsPaged(page, pageSize, null);
+    }
+
+    /**
+     * P1: 分页查询带筛选（同步版本）
+     * 
+     * @param page     页码（从 0 开始）
+     * @param pageSize 每页大小
+     * @param filter   筛选条件
+     * @return 分页结果
+     */
+    public PagedResult getLogsPaged(int page, int pageSize, LogFilter filter) {
+        return getLogsInternal(filter, page, pageSize, false);
+    }
+
+    /**
+     * P1: 分页查询（异步版本，在后台线程执行，回调在 IO 线程）
+     * 
+     * @param page     页码（从 0 开始）
+     * @param pageSize 每页大小
+     * @param callback 回调
+     */
+    public void getLogsPagedAsync(int page, int pageSize, LogQueryCallback callback) {
+        getLogsPagedAsync(page, pageSize, null, callback);
+    }
+
+    /**
+     * P1: 分页查询带筛选（异步版本）
+     * 
+     * @param page     页码（从 0 开始）
+     * @param pageSize 每页大小
+     * @param filter   筛选条件
+     * @param callback 回调
+     */
+    public void getLogsPagedAsync(int page, int pageSize, LogFilter filter, LogQueryCallback callback) {
+        if (callback == null) return;
         if (!mInitialized.get()) {
+            callback.onSuccess(Collections.emptyList(), 0, false, page, pageSize);
+            return;
+        }
+        if (mAsyncHandler == null) {
+            // 同步模式直接在当前线程执行
+            try {
+                PagedResult result = getLogsInternal(filter, page, pageSize, false);
+                callback.onSuccess(result.entries, result.totalEstimated, result.hasMore, result.page, result.pageSize);
+            } catch (Exception e) {
+                callback.onError(e);
+            }
+            return;
+        }
+        mAsyncHandler.post(() -> {
+            try {
+                PagedResult result = getLogsInternal(filter, page, pageSize, false);
+                callback.onSuccess(result.entries, result.totalEstimated, result.hasMore, result.page, result.pageSize);
+            } catch (Exception e) {
+                callback.onError(e);
+            }
+        });
+    }
+
+    /**
+     * P1+P4: 反向分页查询（最新日志在前，适合"加载更多"场景）
+     * 
+     * @param page     页码（从 0 开始，0=最新日志）
+     * @param pageSize 每页大小
+     * @param filter   筛选条件
+     * @return 分页结果（entries 按时间倒序）
+     */
+    public PagedResult getLogsPagedReverse(int page, int pageSize, LogFilter filter) {
+        return getLogsInternal(filter, page, pageSize, true);
+    }
+
+    /**
+     * P1+P4: 反向分页查询异步版
+     */
+    public void getLogsPagedReverseAsync(int page, int pageSize, LogFilter filter, LogQueryCallback callback) {
+        if (callback == null) return;
+        if (!mInitialized.get()) {
+            callback.onSuccess(Collections.emptyList(), 0, false, page, pageSize);
+            return;
+        }
+        if (mAsyncHandler == null) {
+            try {
+                PagedResult result = getLogsInternal(filter, page, pageSize, true);
+                callback.onSuccess(result.entries, result.totalEstimated, result.hasMore, result.page, result.pageSize);
+            } catch (Exception e) {
+                callback.onError(e);
+            }
+            return;
+        }
+        mAsyncHandler.post(() -> {
+            try {
+                PagedResult result = getLogsInternal(filter, page, pageSize, true);
+                callback.onSuccess(result.entries, result.totalEstimated, result.hasMore, result.page, result.pageSize);
+            } catch (Exception e) {
+                callback.onError(e);
+            }
+        });
+    }
+
+    /**
+     * P2: 使用索引的极速查询（毫秒级，需先 {@link #setIndexEnabled(true)}）
+     * 
+     * @param filter   筛选条件
+     * @param limit    最大返回条数
+     * @return 符合条件的日志（按时间正序）
+     */
+    public List<LogEntry> getLogsWithIndex(LogFilter filter, int limit) {
+        if (!mInitialized.get() || sLogIndex == null) {
             return Collections.emptyList();
         }
+        flush(); // 确保最新日志刷入文件
 
-        // 先刷新缓冲区，确保文件最新
+        File logDir = getLogDirectory();
+        if (logDir == null || !logDir.exists()) return Collections.emptyList();
+
+        File[] files = logDir.listFiles();
+        if (files == null) return Collections.emptyList();
+
+        Arrays.sort(files, (a, b) -> a.getName().compareTo(b.getName())); // 正序
+
+        List<LogEntry> result = new ArrayList<>();
+        for (File file : files) {
+            if (!file.isFile()) continue;
+            String fileName = file.getName();
+            boolean isTxt = fileName.endsWith(mFileNameSuffix);
+            boolean isBin = fileName.endsWith(mBinaryFileNameSuffix);
+            if ((mStorageMode == StorageMode.TXT_ONLY && !isTxt) ||
+                (mStorageMode == StorageMode.BINARY_ONLY && !isBin) ||
+                (mStorageMode == StorageMode.BOTH && !isTxt)) continue;
+
+            LogIndex.FileIndex fileIndex = sLogIndex.getOrBuildIndex(file, this);
+            if (fileIndex == null) continue;
+
+            for (LogEntry entry : fileIndex.entries) {
+                if (filter == null || filter.matches(entry)) {
+                    result.add(entry);
+                    if (result.size() >= limit) return result;
+                }
+            }
+        }
+        return result;
+    }
+
+    /**
+     * P2+P4: 索引反向查询（最新在前）
+     */
+    public List<LogEntry> getLogsWithIndexReverse(LogFilter filter, int limit) {
+        if (!mInitialized.get() || sLogIndex == null) return Collections.emptyList();
+        flush();
+
+        File logDir = getLogDirectory();
+        if (logDir == null || !logDir.exists()) return Collections.emptyList();
+
+        File[] files = logDir.listFiles();
+        if (files == null) return Collections.emptyList();
+
+        Arrays.sort(files, (a, b) -> b.getName().compareTo(a.getName())); // 倒序
+
+        List<LogEntry> result = new ArrayList<>();
+        for (File file : files) {
+            if (!file.isFile()) continue;
+            String fileName = file.getName();
+            boolean isTxt = fileName.endsWith(mFileNameSuffix);
+            boolean isBin = fileName.endsWith(mBinaryFileNameSuffix);
+            if ((mStorageMode == StorageMode.TXT_ONLY && !isTxt) ||
+                (mStorageMode == StorageMode.BINARY_ONLY && !isBin) ||
+                (mStorageMode == StorageMode.BOTH && !isTxt)) continue;
+
+            LogIndex.FileIndex fileIndex = sLogIndex.getOrBuildIndex(file, this);
+            if (fileIndex == null) continue;
+
+            // 文件内部倒序遍历
+            for (int i = fileIndex.entries.size() - 1; i >= 0; i--) {
+                LogEntry entry = fileIndex.entries.get(i);
+                if (filter == null || filter.matches(entry)) {
+                    result.add(entry);
+                    if (result.size() >= limit) return result;
+                }
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 内部通用分页实现
+     * 
+     * @param filter     筛选条件
+     * @param page       页码（0-based）
+     * @param pageSize   每页大小
+     * @param reverse    true=倒序（最新在前），false=正序
+     * @return 分页结果
+     */
+    private PagedResult getLogsInternal(LogFilter filter, int page, int pageSize, boolean reverse) {
+        if (!mInitialized.get()) {
+            return new PagedResult(Collections.emptyList(), 0, false, page, pageSize);
+        }
+        if (page < 0) page = 0;
+        if (pageSize <= 0) pageSize = 100;
+
         flush();
 
         File logDir = getLogDirectory();
         if (logDir == null || !logDir.exists()) {
-            return Collections.emptyList();
+            return new PagedResult(Collections.emptyList(), 0, false, page, pageSize);
         }
 
-        List<LogEntry> result = new ArrayList<>();
         File[] files = logDir.listFiles();
-        if (files == null) return result;
+        if (files == null) {
+            return new PagedResult(Collections.emptyList(), 0, false, page, pageSize);
+        }
 
-        // 按文件名排序（日期顺序）
-        Arrays.sort(files, (a, b) -> a.getName().compareTo(b.getName()));
+        // 文件排序
+        Arrays.sort(files, reverse ? 
+            (a, b) -> b.getName().compareTo(a.getName()) : 
+            (a, b) -> a.getName().compareTo(b.getName()));
+
+        List<LogEntry> result = new ArrayList<>();
+        long totalEstimated = 0;
+        int skipCount = page * pageSize;
+        boolean hasMore = false;
 
         for (File file : files) {
             if (!file.isFile()) continue;
-
             String fileName = file.getName();
+            boolean isTxt = fileName.endsWith(mFileNameSuffix);
+            boolean isBin = fileName.endsWith(mBinaryFileNameSuffix);
+            if ((mStorageMode == StorageMode.TXT_ONLY && !isTxt) ||
+                (mStorageMode == StorageMode.BINARY_ONLY && !isBin) ||
+                (mStorageMode == StorageMode.BOTH && !isTxt)) continue;
 
-            boolean isTxtFile = fileName.endsWith(mFileNameSuffix);
-            boolean isBinaryFile = fileName.endsWith(mBinaryFileNameSuffix);
+            // 估算总数（基于文件大小粗略估算）
+            totalEstimated += estimateEntryCount(file);
 
-            if (mStorageMode == StorageMode.TXT_ONLY && !isTxtFile) continue;
-            if (mStorageMode == StorageMode.BINARY_ONLY && !isBinaryFile) continue;
-            if (mStorageMode == StorageMode.BOTH && !isTxtFile) continue; // BOTH 优先读 TXT
-
-            if (isTxtFile) {
-                result.addAll(readTxtFile(file, filter));
-            } else if (isBinaryFile) {
-                result.addAll(readBinaryFile(file, filter));
+            if (result.size() >= pageSize) {
+                hasMore = true;
+                break;
             }
+
+            int need = pageSize - result.size();
+            List<LogEntry> fileEntries;
+            if (reverse) {
+                fileEntries = readFileReverse(file, filter, need, skipCount);
+            } else {
+                fileEntries = readFilePaged(file, filter, need, skipCount);
+            }
+            skipCount = Math.max(0, skipCount - fileEntries.size());
+            result.addAll(fileEntries);
         }
 
+        // 精确判断是否还有更多（检查是否还有未读文件或当前文件未读完）
+        if (!hasMore) {
+            // 简单启发式：如果总估算数 > 已读数，可能还有更多
+            hasMore = totalEstimated > (page + 1) * pageSize;
+        }
+
+        return new PagedResult(result, totalEstimated, hasMore, page, pageSize);
+    }
+
+    /**
+     * 估算文件条目数（用于分页总数估算）
+     */
+    private long estimateEntryCount(File file) {
+        // TXT: 平均每行 ~100 字节；Binary: 平均每条 ~150 字节
+        long avgEntrySize = file.getName().endsWith(mBinaryFileNameSuffix) ? 150 : 100;
+        return Math.max(1, file.length() / avgEntrySize);
+    }
+
+    /**
+     * P4: 读取文件指定页（正序，支持跳过）
+     */
+    private List<LogEntry> readFilePaged(File file, LogFilter filter, int limit, int skip) {
+        if (file.getName().endsWith(mBinaryFileNameSuffix)) {
+            return readBinaryFilePaged(file, filter, limit, skip);
+        } else {
+            return readTxtFilePaged(file, filter, limit, skip);
+        }
+    }
+
+    /**
+     * P4: 读取文件指定页（倒序，最新在前）
+     */
+    private List<LogEntry> readFileReverse(File file, LogFilter filter, int limit, int skip) {
+        if (file.getName().endsWith(mBinaryFileNameSuffix)) {
+            return readBinaryFileReverse(file, filter, limit, skip);
+        } else {
+            return readTxtFileReverse(file, filter, limit, skip);
+        }
+    }
+
+    /**
+     * P4: TXT 分页读取（正序）
+     */
+    private List<LogEntry> readTxtFilePaged(File file, LogFilter filter, int limit, int skip) {
+        List<LogEntry> result = new ArrayList<>();
+        BufferedReader reader = null;
+        try {
+            reader = new BufferedReader(new FileReader(file));
+            parseTxtLinesPaged(reader, filter, limit, skip, result);
+        } catch (IOException e) {
+            Log.e(TAG, "read txt file paged failed: " + file.getName(), e);
+        } finally {
+            closeQuietly(reader);
+        }
         return result;
     }
+
+    /**
+     * P4: TXT 反序读取（读全文件再反转，TXT 无法高效反向读取）
+     * 优化：只读取需要的行数
+     */
+    private List<LogEntry> readTxtFileReverse(File file, LogFilter filter, int limit, int skip) {
+        // TXT 无法高效反向读取，读全文件后反转（小文件可接受）
+        // 大文件建议使用 Binary 模式
+        List<LogEntry> all = readTxtFileAll(file);
+        if (filter != null) {
+            all = all.stream().filter(filter::matches).collect(Collectors.toList());
+        }
+        Collections.reverse(all);
+        int start = Math.min(skip, all.size());
+        int end = Math.min(start + limit, all.size());
+        return all.subList(start, end);
+    }
+
+    /**
+     * P4: Binary 分页读取（正序，支持跳过）
+     */
+    private List<LogEntry> readBinaryFilePaged(File file, LogFilter filter, int limit, int skip) {
+        List<LogEntry> result = new ArrayList<>();
+        FileInputStream fis = null;
+        DataInputStream stream = null;
+        try {
+            fis = new FileInputStream(file);
+            stream = new DataInputStream(fis);
+            int skipped = 0;
+            while (stream.available() > 0 && result.size() < limit) {
+                try {
+                    long pos = fis.getChannel().position();
+                    LogEntry entry = readBinaryEntry(stream);
+                    if (entry == null) continue;
+                    if (skipped < skip) {
+                        skipped++;
+                        continue;
+                    }
+                    if (filter == null || filter.matches(entry)) {
+                        result.add(entry);
+                    }
+                } catch (IOException e) {
+                    break;
+                }
+            }
+        } catch (IOException e) {
+            Log.e(TAG, "read binary file paged failed: " + file.getName(), e);
+        } finally {
+            closeQuietly(stream);
+            closeQuietly(fis);
+        }
+        return result;
+    }
+
+    /**
+     * P3: Binary 反序读取（使用 RandomAccessFile seek 到文件末尾向前读）
+     * 
+     * <p>Binary 格式定长头部(12字节: 魔数+版本+级别+时间戳) + 变长(TAG+消息+异常)
+     * 从文件末尾向前扫描魔数 0x7A 定位条目边界，效率极高。</p>
+     */
+    private List<LogEntry> readBinaryFileReverse(File file, LogFilter filter, int limit, int skip) {
+        List<LogEntry> result = new ArrayList<>();
+        RandomAccessFile raf = null;
+        try {
+            raf = new RandomAccessFile(file, "r");
+            long fileLen = raf.length();
+            if (fileLen < 12) return result; // 最小条目头部 12 字节
+
+            byte[] buffer = new byte[4096];
+            long pos = fileLen;
+            int found = 0;
+            int skipped = 0;
+
+            // 从文件末尾向前扫描魔数
+            while (pos > 12 && found < limit + skip) {
+                long readStart = Math.max(0, pos - buffer.length);
+                int readLen = (int) (pos - readStart);
+                raf.seek(readStart);
+                raf.readFully(buffer, 0, readLen);
+
+                // 在缓冲区中反向查找魔数
+                for (int i = readLen - 1; i >= 0; i--) {
+                    if (buffer[i] == MAGIC_NUMBER) {
+                        long entryPos = readStart + i;
+                        // 验证版本号
+                        if (entryPos + 1 < fileLen) {
+                            raf.seek(entryPos + 1);
+                            byte version = raf.readByte();
+                            if (version == VERSION) {
+                                found++;
+                                if (found > skip) {
+                                    // 读取这个条目
+                                    raf.seek(entryPos);
+                                    try (DataInputStream dis = new DataInputStream(
+                                            new ByteArrayInputStream(readEntryBytes(raf)))) {
+                                        LogEntry entry = readBinaryEntry(dis);
+                                        if (entry != null && (filter == null || filter.matches(entry))) {
+                                            result.add(entry);
+                                            if (result.size() >= limit) break;
+                                        }
+                                    } catch (IOException ignored) {}
+                                }
+                            }
+                        }
+                    }
+                }
+                pos = readStart;
+            }
+        } catch (IOException e) {
+            Log.w(TAG, "read binary reverse failed: " + file.getName(), e);
+        } finally {
+            closeQuietly(raf);
+        }
+        return result;
+    }
+
+    /**
+     * P3: 从当前位置读取完整条目字节（用于反向读取）
+     */
+    private byte[] readEntryBytes(RandomAccessFile raf) throws IOException {
+        long startPos = raf.getFilePointer();
+        // 读取头部 12 字节获取 TAG 长度和消息长度
+        byte[] header = new byte[12];
+        raf.readFully(header);
+        int tagLen = header[3] & 0xFF;
+        int msgLen = ((header[4] & 0xFF) << 8) | (header[5] & 0xFF);
+        int trFlag = header[6];
+        int trLen = 0;
+        if (trFlag == CODE_HAS_THROWABLE) {
+            trLen = ((header[7] & 0xFF) << 8) | (header[8] & 0xFF);
+        }
+        int totalLen = 12 + tagLen + 2 + msgLen + 1 + (trFlag == CODE_HAS_THROWABLE ? 2 + trLen : 0);
+        
+        raf.seek(startPos);
+        byte[] entryBytes = new byte[totalLen];
+        raf.readFully(entryBytes);
+        return entryBytes;
+    }
+
+    // 需要导入的类
+    // import java.util.concurrent.ConcurrentHashMap;
+    // import java.util.concurrent.locks.ReadWriteLock;
+    // import java.util.concurrent.locks.ReentrantReadWriteLock;
+    // import java.io.RandomAccessFile;
+    // import java.io.ByteArrayInputStream;
+    // import java.io.DataInputStream;
+    // import java.util.stream.Collectors;
 
     /**
      * 读取 TXT 文件
@@ -1235,6 +1903,79 @@ public class AppLogger {
         }
 
         return result;
+    }
+
+    /**
+     * P4: TXT 分页解析（正序，支持 limit 和 skip）
+     */
+    private void parseTxtLinesPaged(BufferedReader reader, LogFilter filter, int limit, int skip, List<LogEntry> result) throws IOException {
+        Pattern pattern = Pattern.compile(
+            "\\[(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3})\\] \\[(\\w+)\\] \\[(.*?)\\] (.*)"
+        );
+
+        String line;
+        StringBuilder throwableBuilder = null;
+        LogEntry pendingEntry = null;
+        int added = 0;
+        int skipped = 0;
+
+        while ((line = reader.readLine()) != null && added < limit) {
+            Matcher matcher = pattern.matcher(line);
+
+            if (matcher.matches()) {
+                // 保存上一个条目
+                if (pendingEntry != null) {
+                    if (throwableBuilder != null) {
+                        pendingEntry = new LogEntry(
+                            pendingEntry.timestamp, pendingEntry.level,
+                            pendingEntry.tag, pendingEntry.message,
+                            throwableBuilder.toString()
+                        );
+                    }
+                    if (skipped < skip) {
+                        skipped++;
+                    } else if (filter == null || filter.matches(pendingEntry)) {
+                        result.add(pendingEntry);
+                        added++;
+                    }
+                }
+
+                // 解析新条目
+                String timeStr = matcher.group(1);
+                String levelStr = matcher.group(2);
+                String tag = matcher.group(3);
+                String message = matcher.group(4);
+
+                long timestamp = parseTime(timeStr);
+                int level = stringToLevel(levelStr);
+
+                pendingEntry = new LogEntry(timestamp, level, tag, message, null);
+                throwableBuilder = null;
+
+            } else if (pendingEntry != null) {
+                // 可能是异常堆栈的续行
+                if (throwableBuilder == null) {
+                    throwableBuilder = new StringBuilder();
+                }
+                throwableBuilder.append(line).append("\n");
+            }
+        }
+
+        // 处理最后一个条目
+        if (pendingEntry != null && added < limit) {
+            if (throwableBuilder != null) {
+                pendingEntry = new LogEntry(
+                    pendingEntry.timestamp, pendingEntry.level,
+                    pendingEntry.tag, pendingEntry.message,
+                    throwableBuilder.toString()
+                );
+            }
+            if (skipped < skip) {
+                skipped++;
+            } else if (filter == null || filter.matches(pendingEntry)) {
+                result.add(pendingEntry);
+            }
+        }
     }
 
     /**

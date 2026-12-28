@@ -164,9 +164,14 @@ class BtTransferSession internal constructor(
             if (meta.sha256 != null) {
                 state.expectedSha = meta.sha256
             }
-            sendControl(BtFrame.Type.ACK, transferId, frame.seq)
             if (state.nextSeq >= frame.total) {
-                finishIncoming(state)
+                // 末块先校验 SHA-256 并原子落盘，成功后才回 ACK；失败由 finishIncoming 回 NACK，
+                // 避免发送方在接收方校验失败前就误判传输成功（甚至提前关链）。
+                if (finishIncoming(state)) {
+                    sendControl(BtFrame.Type.ACK, transferId, frame.seq)
+                }
+            } else {
+                sendControl(BtFrame.Type.ACK, transferId, frame.seq)
             }
         } catch (t: Throwable) {
             val err = BtError.TransferFailed("Write transfer chunk failed: ${t.message}", t)
@@ -356,9 +361,10 @@ class BtTransferSession internal constructor(
         return File(File(dir, "bt-transfers"), safe)
     }
 
-    private fun finishIncoming(state: Incoming) {
-        state.file.close()
+    /** 校验并提交接收文件；成功返回 true（由调用方回 ACK），失败回 NACK 并返回 false。 */
+    private fun finishIncoming(state: Incoming): Boolean {
         try {
+            state.file.close()
             val actual = sha256Hex(state.partFile)
             if (state.expectedSha != null && !actual.equals(state.expectedSha, ignoreCase = true)) {
                 throw BtError.TransferFailed(
@@ -375,13 +381,16 @@ class BtTransferSession internal constructor(
             if (incoming === state) incoming = null
             state.progressListener?.onProgress(state.size, state.size, true)
             BtLog.info("文件传输完成: ${state.destination.name}, size=${state.size}")
+            return true
         } catch (e: BtError) {
             state.abort(e)
             sendControl(BtFrame.Type.NACK, state.transferId, state.nextSeq - 1, e)
+            return false
         } catch (t: Throwable) {
             val err = BtError.TransferFailed("Finish transfer failed: ${t.message}", t)
             state.abort(err)
             sendControl(BtFrame.Type.NACK, state.transferId, state.nextSeq - 1, err)
+            return false
         }
     }
 

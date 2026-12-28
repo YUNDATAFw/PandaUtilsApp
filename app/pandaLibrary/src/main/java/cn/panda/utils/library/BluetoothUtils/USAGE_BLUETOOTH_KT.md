@@ -21,6 +21,7 @@
 - [8. 自定义拦截器与编解码](#8-自定义拦截器与编解码)
 - [9. 错误处理与诊断](#9-错误处理与诊断)
 - [10. 配置速查与限制](#10-配置速查与限制)
+- [11. 载荷上限与超限行为](#11-载荷上限与超限行为)
 
 ---
 
@@ -156,7 +157,10 @@ link.addCallback(object : BtCallback {
 })
 ```
 
-> 回调由 `BtCallbackEngine` 串行派发：非递归、一次终态、用户回调异常隔离。请勿在 `onMessage` 内做长时间阻塞操作。
+> 回调由 `BtCallbackEngine` 在 `BtLink` 专属单线程（非主线程、非 BLE 传输线程）串行派发：非递归、一次终态、用户回调异常隔离。可在 `onMessage` 内直接调用 `reply()` / `send()`；更新 UI 需自行切回主线程，请勿做长时间阻塞操作。`BtLink` 内部把传输事件与业务回调分线程处理，避免在主线程回调中同步写 BLE 造成自锁/ANR。
+
+- `link.peerDeviceId` 为对端通过认证握手交换的设备 ID（仅认证模式可用；未认证为 `null`）。
+- 只有单机链路（每端至多一条活跃 `BtLink`），不提供多设备会话/广播发送接口。
 
 主动重连 / 停止：
 
@@ -220,6 +224,7 @@ override fun onMessage(msg: BtMessage) {
 
 - 自动压缩：`CompressMode.AUTO`（默认）在可压缩、超过阈值且压缩后更小时启用；MTU 23 时自动关闭，避免挤占首片空间。
 - 分包重组内置 CRC-16 与 `msgId` 去重；`SendTicket.cancel()` 可取消等待中的发送。
+- 单条消息超过 `maxMessageBytes`（默认 64KB）时**不会自动拆成多条消息**：发送立即失败为 `BtError.Protocol(stage=SEND)`，不发送任何帧；上限以内才按当前 MTU 自动分片/重组。详见 [§11](#11-载荷上限与超限行为)。
 
 ---
 
@@ -282,13 +287,18 @@ link.setIncomingTransferProgressListener(object : ProgressListener {
 })
 ```
 
-> 返回 `null` 表示拒收该文件；传输结束会校验 SHA-256，不匹配时删除目标文件并上报 `BtError.TransferFailed`。发送 `Uri` 可调用 `link.sendFile(uri, progress)`。
+> 返回 `null` 表示拒收该文件；末块先完成 SHA-256 校验并原子落盘，成功后才回 ACK，校验失败回 NACK、删除目标文件并上报 `BtError.TransferFailed`，避免发送方在校验前误判成功。发送 `Uri` 可调用 `link.sendFile(uri, progress)`。
 
 ---
 
 ## 7. 认证与加密
 
 `AuthMode.PIN` / `AuthMode.PRE_SHARED_KEY` 的握手流程：`HELLO → PROOF → ACK → DONE`，使用 HMAC 证明双方持有相同秘密；通过后自动安装 AES-GCM 会话密钥，此后所有业务载荷加密并设置 `ENCRYPTED` flag。认证帧不进入业务回调，未认证时业务发送直接返回 `BtError.AuthFailed`。
+
+- 本地判定失败（PSK 不一致、报文非法等）会回发 `AUTH_FAIL` 让对端立即失败，不再等握手超时；收到 `AUTH_FAIL` 的对端不再回发，避免乒乓。
+- 认证超时/取消也会将链路置为 `Failed` 并关闭底层连接、释放线程资源。
+- `DONE` 后紧邻到达的首条加密业务帧会等待会话密钥安装（最多 3s），不会把密文当明文交付。
+- 发送端原始字节数超过 `maxMessageBytes` 会在压缩前直接拒绝，即使内容可压缩也不会“发出后接收端丢弃”。
 
 ```kotlin
 val bt = BluetoothClient.create(applicationContext) {
@@ -414,4 +424,45 @@ println("state=${d.state} mtu=${d.currentMtu} peer=${d.peerDeviceId} " +
 2. 默认明文且无配对：同一物理空间内的设备可被嗅探；敏感数据请启用 `AuthMode.PIN` 或 `AuthMode.PRE_SHARED_KEY`。
 3. 部分低端机型不支持 BLE Peripheral 广播，`startServer()` 会返回 `BtError.Unsupported`。
 4. 双端 App 需同时运行并开启蓝牙；不支持后台常驻唤醒对端。
-5. 当前真机联调尚未执行；单元测试覆盖协议、队列、认证、文件传输与错误注入（JVM fake transport）。
+5. 仅支持单机自检与双机互发（每端一条活跃链路），不支持多设备会话、设备列表/黑白名单/广播群发。
+6. JVM 单测覆盖协议、队列、认证、文件传输与错误注入；双机流程已在两台真机上验证通过（握手、文本/JSON 收发、请求应答、文件传输、断线重连）。仍建议对目标机型做一次专项回归。
+
+---
+
+## 11. 载荷上限与超限行为
+
+### 11.1 各层上限
+
+| 层级 | 默认/上限 | 说明 |
+|---|---|---|
+| BLE ATT 单次写入/通知 | `MTU - 3` | 双机测试请求 MTU 185 → 单帧最大 182B；实际以协商结果为准 |
+| 单帧固定开销 | 15B | 11B 固定头 + 2B payloadLen + 2B CRC16 |
+| 单帧可承载 payload | `min(512B, 当前MTU预算 - 15B - 首片Header)` | `MessageFramer.maxChunkPayload` 默认 512B |
+| Header 上限 | 256B（`maxHeaderBytes` 可配） | `BtHeaderMeta` + 自定义 headers 的 MessagePack 编码 |
+| 单条逻辑消息上限 | 64KB（`maxMessageBytes` 可配，最小 15B） | 压缩前原始字节数即校验；分片重组后总 payload 同样受此限制 |
+| 压缩解压上限 | 原始声明长度 ≤ `maxMessageBytes` | 防解压炸弹，超限抛 `BtError.Protocol(RECEIVE)` |
+| 文件传输单文件上限 | 64MB（`maxTransferBytes` 可配） | 同时受分片序号 uint16 限制：最多 65535 块 |
+| 文件块大小 | 按 MTU/Header 自动计算，最大 512B | 末块 Header 需容纳 SHA-256 hex、文件名/大小，块数超限立即失败 |
+| 认证握手 payload | HELLO `16 + deviceId`；PROOF `deviceId + 32B proof` | 36B UUID 时 HELLO 52B、PROOF 68B |
+| BLE 广播 manufacturerData | 5B（`[appId:2][shortId:3]`） | 广播总长不超过 31B |
+| 控制帧 payload | ACK 4B（msgId）等 | 同样受 MTU 帧上限约束 |
+
+### 11.2 超过上限会怎样
+
+**业务消息（`send` / `sendString` / `sendJson` / `request` / `reply`）：**
+
+- 超过 `maxMessageBytes`：**不会自动拆成多条消息**。`prepareFrames()` 在压缩/加密前抛 `BtError.Protocol(stage=SEND, "Payload xxxB exceeds maxMessageBytes=...")`；`sendWithMsgId` 捕获后让 `SendTicket` 进入失败态，不发出任何帧。
+  - `ticket.awaitResult()` 返回 `BtResult.Failure(error)`；
+  - `request()` 返回失败结果；`requestOrThrow()` 抛出该错误。
+- Header 超过 `maxHeaderBytes`：同样直接失败、不发送帧。
+- 接收端保护：重组总长或压缩声明原始长度超过 `maxMessageBytes` → 丢弃/`BtError.Protocol(RECEIVE)`；CRC 错误或长度不一致直接丢弃。
+- **上限以内**：自动完成压缩 → 拦截器加密（整条逻辑 payload）→ 按 MTU 分片（每帧独立 CRC16，Header 仅放首片）→ 接收端 `msgId/seq/total` 重组、去重、解密解压。分片总数由帧头 uint16 约束。
+
+**文件传输（`sendFile`）：**
+
+- 超过 `maxTransferBytes`：`BtTransfer` 立即失败（`BtError.TransferFailed("File xxxB exceeds maxTransferBytes=...")`），不发送任何块。
+- 分片数超过 65535：立即失败。
+- 接收端限制：声明 size 超过本端 `maxTransferBytes` 回 NACK；末块 SHA-256 校验失败回 NACK 并删除文件。
+- 文件传输不走 64KB 逻辑消息限制，而是窗口=1 的逐块 ACK 协议。
+
+**调大上限：** 小数据可调 `maxMessageBytes(...)`（内存占用随上限增加）；大文件用 `sendFile()` 并调 `maxTransferBytes(...)`。不要依赖“超限自动拆分”，业务层应自行分段并标注序号。

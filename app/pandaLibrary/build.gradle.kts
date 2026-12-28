@@ -48,6 +48,7 @@ dependencies {
     testImplementation(libs.mockwebserver)
     testImplementation(libs.org.json)
     testImplementation(libs.micrometer.core)
+    testImplementation(libs.androidx.test.core)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
 }

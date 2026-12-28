@@ -4,6 +4,7 @@ Java 调用指南；Kotlin 版本见 [USAGE_BLUETOOTH_KT.md](USAGE_BLUETOOTH_KT.
 
 - 基于 Nordic Android-BLE-Library `2.11.0`，`minSdk 24`，仅 Android。
 - 双角色（Server + Client）确定性仲裁出唯一 `BtLink`；默认不配对、明文传输。
+- 仅支持单机自检与双机互发（每端一条活跃链路），不提供多设备会话/广播群发接口。
 
 ---
 
@@ -18,6 +19,7 @@ Java 调用指南；Kotlin 版本见 [USAGE_BLUETOOTH_KT.md](USAGE_BLUETOOTH_KT.
 - [7. 拦截器与自定义编解码](#7-拦截器与自定义编解码)
 - [8. 错误码与诊断](#8-错误码与诊断)
 - [9. 配置速查与限制](#9-配置速查与限制)
+- [10. 载荷上限与超限行为](#10-载荷上限与超限行为)
 
 ---
 
@@ -132,6 +134,8 @@ if (linkResult.isSuccess()) {
 ```
 
 断线时按 `RetryPolicy` 退避自动重连并完整重走三步；也可手动调用 `bt.reconnect()`。停止时调用 `scanner.stop()`、`bt.stopServer()`、`bt.close()`。
+
+回调在 `BtLink` 专属单线程（非主线程、非 BLE 传输线程）串行派发，已脱离 Android 主线程与 Nordic 回调链路；可在 `onMessage` 内直接调用 `reply()`/`send()`，更新 UI 需自行 `runOnUiThread`。`link.getPeerDeviceId()` 在认证握手后提供对端设备 ID（未认证时为 `null`）。
 
 ---
 
@@ -348,4 +352,26 @@ Log.d("BT", "state=" + d.getState() + " mtu=" + d.getCurrentMtu()
 | `defaultHeader` / `addInterceptor` | 空 / 空 |
 | `authMode` / `authSecret` | NONE / null |
 
-限制与 Kotlin 版一致：BLE 吞吐有限、默认明文不配对、需两端 App 同时开启蓝牙、部分机型不支持 Peripheral 广播；真机联调留待后续专项验证。
+限制与 Kotlin 版一致：BLE 吞吐有限、默认明文不配对、需两端 App 同时开启蓝牙、部分机型不支持 Peripheral 广播；仅单机/双机场景；JVM 单测覆盖协议与错误注入，双机流程已在两台真机上验证通过。
+
+---
+
+## 10. 载荷上限与超限行为
+
+| 层级 | 默认/上限 | 说明 |
+|---|---|---|
+| ATT 单次写入/通知 | `MTU - 3` | 双机测试请求 MTU 185 → 单帧最大 182B |
+| 单帧固定开销 | 15B | 固定头 + payloadLen + CRC16 |
+| 单帧 payload | `min(512B, MTU预算 - 15B - 首片Header)` | 自动分片 |
+| Header 上限 | 256B（`maxHeaderBytes`） | MessagePack 编码 |
+| 单条逻辑消息上限 | 64KB（`maxMessageBytes`） | 压缩前原始字节数即校验；接收端重组/解压同样限制 |
+| 文件单文件上限 | 64MB（`maxTransferBytes`） | 最多 65535 个分块，块大小最大 512B |
+| 文件块大小 | 按 MTU/文件名/SHA-256 Header 计算 | 超限立即失败 |
+| 广播 manufacturerData | 5B（appId 2B + shortId 3B） | 广播总长 ≤31B |
+
+**超限行为：**
+
+- 单条消息超过 `maxMessageBytes`：**不会自动拆成多条消息**，立即以 `BtError.Protocol(stage=SEND)` 失败，不发送任何帧；`SendTicket.awaitResult()` 返回失败，`requestOrThrow()` 抛出该错误。Header 超过 `maxHeaderBytes` 同理。
+- 上限以内：自动压缩 → 拦截器加密 → 按 MTU 分片（每帧独立 CRC16）→ 接收端按 `msgId/seq/total` 重组去重、解密解压。
+- 文件超过 `maxTransferBytes` 或分块数 > 65535：`BtTransfer` 立即失败；接收端末块先校验 SHA-256 成功才回 ACK，失败回 NACK 并删除目标文件。
+- 调大上限：小数据调 `maxMessageBytes(...)`；大文件用 `sendFile()` 并调 `maxTransferBytes(...)`；超限数据请在业务层自行分段编号。

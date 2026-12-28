@@ -46,4 +46,11 @@ class BtScannerFilterTest {
             data
         )
     }
+
+    @Test
+    fun configBuildsDefaults() {
+        val defaults = BtConfig.builder().build()
+        assertEquals(517, defaults.requestMtu)
+        assertTrue(defaults.defaultHeaders.isEmpty())
+    }
 }

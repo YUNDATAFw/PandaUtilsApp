@@ -56,7 +56,7 @@ class BtAuthHandshake internal constructor(
     fun execute(): BtResult<Unit> {
         if (secret.isEmpty()) {
             val err = BtError.AuthFailed("authSecret is required for ${config.authMode}")
-            link.failAuthentication(err)
+            fail(err, notifyPeer = true)
             executor.shutdownNow()
             return BtResult.failure(err)
         }
@@ -64,25 +64,24 @@ class BtAuthHandshake internal constructor(
             override fun onStateChanged(state: LinkState) {
                 if (state is LinkState.Failed || state is LinkState.Closed) {
                     val err = (state as? LinkState.Failed)?.error ?: BtError.Closed()
-                    fail(err)
-                }
-            }
-
-            override fun onMessage(msg: BtMessage) {
-                if (msg.headers[BtCryptoInterceptor.AUTH_HEADER]?.firstOrNull() != "1") return
-                val type = msg.type
-                val payload = msg.payload
-                try {
-                    executor.execute { handle(type, payload) }
-                } catch (t: Throwable) {
-                    fail(BtError.AuthFailed("Auth handshake dispatch failed", t))
+                    fail(err, notifyPeer = false)
                 }
             }
 
             override fun onError(error: BtError) {
-                fail(error)
+                fail(error, notifyPeer = false)
             }
         }
+        val authHandler: (BtMessage) -> Unit = { msg ->
+            val type = msg.type
+            val payload = msg.payload
+            try {
+                executor.execute { handle(type, payload) }
+            } catch (t: Throwable) {
+                fail(BtError.AuthFailed("Auth handshake dispatch failed", t), notifyPeer = false)
+            }
+        }
+        link.setAuthMessageHandler(authHandler)
         link.addCallback(callback)
         try {
             if (initiator) {
@@ -97,16 +96,32 @@ class BtAuthHandshake internal constructor(
                     )
                 }, 0L, period, TimeUnit.MILLISECONDS)
             }
-            return waiter.awaitResult(timeoutMs)
+            val result = waiter.awaitResult(timeoutMs)
+            if (result.isFailure) {
+                // 超时/取消等未经过 fail() 的失败路径也必须把链路置为终态并释放资源，
+                // 否则 awaitLink 与底层连接会一直悬挂到外层超时。
+                val error = result.error ?: BtError.AuthFailed("Authentication failed")
+                fail(error, notifyPeer = false)
+            }
+            return result
         } finally {
             completed.set(true)
             executor.shutdownNow()
+            link.setAuthMessageHandler(null)
             link.removeCallback(callback)
         }
     }
 
     private fun handle(type: Int, payload: ByteArray) {
         if (completed.get()) return
+        if (type == TYPE_FAIL) {
+            val reason = runCatching { String(payload, Charsets.UTF_8) }.getOrDefault("").take(120)
+            fail(
+                BtError.AuthFailed("对端认证失败: ${reason.ifBlank { "unknown" }}"),
+                notifyPeer = false
+            )
+            return
+        }
         try {
             when (type) {
                 TYPE_HELLO -> if (!initiator) onHello(payload)
@@ -115,9 +130,9 @@ class BtAuthHandshake internal constructor(
                 TYPE_DONE -> if (initiator) finish()
             }
         } catch (e: BtError) {
-            fail(e)
+            fail(e, notifyPeer = true)
         } catch (t: Throwable) {
-            fail(BtError.AuthFailed("Auth handshake failed: ${t.message}", t))
+            fail(BtError.AuthFailed("Auth handshake failed: ${t.message}", t), notifyPeer = true)
         }
     }
 
@@ -125,6 +140,8 @@ class BtAuthHandshake internal constructor(
         if (payload.size <= NONCE_BYTES) throw BtError.AuthFailed("Invalid AUTH_HELLO")
         responderNonce = payload.copyOfRange(0, NONCE_BYTES)
         val deviceIdA = String(payload, NONCE_BYTES, payload.size - NONCE_BYTES, Charsets.UTF_8)
+        if (deviceIdA.isBlank()) throw BtError.AuthFailed("Invalid AUTH_HELLO deviceId")
+        link.setPeerDeviceId(deviceIdA)
         val key = BtCryptoInterceptor.deriveSessionKey(
             secret, responderNonce, deviceIdA, config.deviceId
         )
@@ -150,6 +167,8 @@ class BtAuthHandshake internal constructor(
         if (payload.size <= PROOF_BYTES) throw BtError.AuthFailed("Invalid AUTH_PROOF")
         val proof = payload.copyOfRange(payload.size - PROOF_BYTES, payload.size)
         val deviceIdB = String(payload, 0, payload.size - PROOF_BYTES, Charsets.UTF_8)
+        if (deviceIdB.isBlank()) throw BtError.AuthFailed("Invalid AUTH_PROOF deviceId")
+        link.setPeerDeviceId(deviceIdB)
         val key = BtCryptoInterceptor.deriveSessionKey(
             secret, nonce, config.deviceId, deviceIdB
         )
@@ -184,9 +203,17 @@ class BtAuthHandshake internal constructor(
         waiter.complete(BtResult.success(Unit))
     }
 
-    private fun fail(error: BtError) {
+    private fun fail(error: BtError, notifyPeer: Boolean) {
         if (!completed.compareAndSet(false, true)) return
         BtLog.warn("认证失败: ${error.message}")
+        // 本地判定失败（PSK 不一致、PROOF/ACK 不匹配、报文非法等）时尽快通知对端，
+        // 避免对端一直等握手超时；对端通知本身导致的失败不再回发，防止乒乓。
+        if (notifyPeer && !link.isClosed) {
+            val reason = (error.message ?: error.toString()).take(120).toByteArray(Charsets.UTF_8)
+            runCatching {
+                link.sendAuthFrame(TYPE_FAIL, reason, minOf(config.ackTimeoutMs, 500L))
+            }.onFailure { BtLog.warn("发送 AUTH_FAIL 失败: ${it.message}") }
+        }
         link.failAuthentication(error)
         waiter.complete(BtResult.failure(error))
     }
@@ -198,5 +225,6 @@ class BtAuthHandshake internal constructor(
         const val TYPE_PROOF = 119
         const val TYPE_ACK = 120
         const val TYPE_DONE = 121
+        const val TYPE_FAIL = 122
     }
 }
