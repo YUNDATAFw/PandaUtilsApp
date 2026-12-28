@@ -34,7 +34,7 @@
 ## 2. 设计原则与兼容策略
 
 1. **先锁行为，再改行为**：先在 H0 用 MockWebServer 写 characterization 测试固定当前语义，之后每改一处都有回归网。
-2. **只加不删**：保留所有现有方法签名（`onSuccess(code, body)`、`execute()`、`cancel()` 继续可用），新能力通过新重载 / 新回调叠加；确需改语义的加 `@Deprecated` 并在 `docs/HTTP_MIGRATION.md` 说明。
+2. **只加不删**：保留所有现有方法签名（`onSuccess(code, body)`、`execute()`、`cancel()` 继续可用），新能力通过新重载 / 新回调叠加；确需改语义的加 `@Deprecated` 并在 [`HTTP_MIGRATION.md`](HTTP_MIGRATION.md) 说明。
 3. **取消语义可切换**：新增独立 `onCancel`；需要「取消也进 onFailure」时用一行开关或手动转发。
 4. **线程模型显式化**：默认行为不变（回调在后台线程），新增 `callbackExecutor(...)` / `callbackOnMain()`。
 5. **可测试性优先**：把 `android.util.Log`、`org.json`、`SimpleDateFormat` 收敛到可注入的薄接口后。
@@ -258,7 +258,7 @@ http.post("https://api.example.com/upload")
 |------|------|----------|
 | H4-1 | `HttpClientJava` 全量对齐（`SuccessWithContextListener` / `FailureWithContextListener`、`asSse` 配置、新增能力），`HttpJavaParityTest` 覆盖 100% 公开方法 | Java 侧可用 3 参上下文回调并在回调内转发；PATCH/HEAD/OPTIONS 契约编译通过 |
 | H4-2 | `HttpUtils` 工具类：Locale 修正、URL 取文件名边界 | 德语/土耳其语区域下 `formatFileSize` / `guessMimeType` 稳定；无 path 的 URL 返回 `"download"` |
-| H4-3 | 更新 4 份 USAGE 文档；新增 `docs/HTTP_MIGRATION.md`（行为变更清单）；`consumer-rules.pro` 补 R8 说明 | 文档与实现一致（成功码 / 取消 / 下载默认值 / LogSink / peekBody） |
+| H4-3 | 更新 4 份 USAGE 文档；新增 `HTTP_MIGRATION.md`（行为变更清单）；`consumer-rules.pro` 补 R8 说明 | 文档与实现一致（成功码 / 取消 / 下载默认值 / LogSink / peekBody） |
 | H4-4 | 全量测试 + `:app:assembleDebug` + 性能冒烟（100MB 下载 / SSE 1000 事件 / WS 断网重连） | debug + release 各 413 tests 全绿；`BUILD SUCCESSFUL`；冒烟 3 用例通过 |
 
 ---

@@ -81,7 +81,7 @@
 
 #### V3 / V4 文件格式
 
-```
+```text
 V3: header(39B) | idSection(nextId 8B + bitmap) | index | data | relations
 V4: header(47B) | idSection | index | data | relations | ttlMetadata
 ```
@@ -91,7 +91,7 @@ V4: header(47B) | idSection | index | data | relations | ttlMetadata
 - 约束：`relationsOffset + relationsLength == fileSize`（V3）或 `== metaOffset`（V4）
 - 关系段：`count(4) + [type(1) + srcLen(2) + src + tgtLen(2) + tgt]`，按 `(type, source, target)` 排序保证确定性；编码/解码都做边界校验
 - TTL 扩展段：`version(4) + count(4) + [nameLen(4) + name + expireAt(8)]`，按 key 升序；无 TTL 时保持 V3
-- 完整字节布局见 `docs/FORMAT_V3.md`
+- 完整字节布局见 `docs/registry/FORMAT_V3.md`
 
 **本轮验证（2026-10-28）**：
 - `:app:pandaLibrary:test` BUILD SUCCESSFUL：`testDebugUnitTest` 79 / `testReleaseUnitTest` 79，0 failures / 0 errors / 0 skipped
@@ -184,7 +184,7 @@ V4: header(47B) | idSection | index | data | relations | ttlMetadata
 
 | 顺序 | Task ID | 任务 | 新增/核心文件 | 关键设计 | 状态 |
 |------|---------|------|---------------|----------|------|
-| 0 | **P3-0** | **基线固化与格式文档** | `docs/FORMAT_V3.md`, `docs/DESIGN_DOC.md` | git 基线 `8717415` + tag `v2-phase2-complete`；V3/V4 header、索引/关系/TTL 段、redo/WAL 记录逐字段文档化；`LegacyFixture` 冻结 V1/V2 字节，`FileBackendCorruptionTest` 按 header 偏移验伤，`RelationCodecTest` 锁定关系段字节序 | ✅ 完成 |
+| 0 | **P3-0** | **基线固化与格式文档** | `docs/registry/FORMAT_V3.md`, `docs/registry/DESIGN_DOC.md` | git 基线 `8717415` + tag `v2-phase2-complete`；V3/V4 header、索引/关系/TTL 段、redo/WAL 记录逐字段文档化；`LegacyFixture` 冻结 V1/V2 字节，`FileBackendCorruptionTest` 按 header 偏移验伤，`RelationCodecTest` 锁定关系段字节序 | ✅ 完成 |
 | 1 | **P3-1** | **缺失类型编解码** | `MsgPackCodec.java`, `Serializer.java`, `RegistryDateTime/Timestamp/Tuple/Multi.java` | `DATETIME`=epoch millis + ISO-8601、`TIMESTAMP`=int64 epoch ms、`TUPLE`=定长异构、`MULTI`=有序可重复；`getTypeId()` 对未知类型抛 `InvalidTypeError`，不再静默落 `NULL`；模块内禁用 `java.time.*`（D12） | ✅ 完成 |
 | 2 | **P3-2** | **可选 Schema 校验** | `SchemaRegistry.java`, `Schema.java`, `SchemaViolationException.java` | `OFF/LENIENT/STRICT`，默认 `OFF`；类型/必填/枚举/数值区间；校验点在写路径持久化之前，历史回放不校验 | ✅ 完成 |
 | 3 | **P3-3** | **变更监听/订阅** | `ChangeListener.java`, `RegistryEvent.java` | 事件含 `type/key/oldValue/newValue/seq/txId/timestamp`；写锁内收集、锁外回调；前缀过滤 + 批次合并；事务提交只投递一次，回滚丢弃整批 | ✅ 完成 |
@@ -192,11 +192,11 @@ V4: header(47B) | idSection | index | data | relations | ttlMetadata
 | 5 | **P3-5** | **导入/导出** | `RegistryExporter.java`, `RegistryImporter.java` | JSON `format=panda-utils/registry-export`、`formatVersion=1`；标量原生 JSON，其余类型原始 MsgPack payload Base64；TTL 导出剩余毫秒；`REPLACE/SKIP/MERGE`；导入整体原子回滚，关系 best-effort | ✅ 完成 |
 | 6 | **P3-6** | **指标暴露** | `RegistryMetrics.java`, `RegistryMetricsMicrometer.java` | 零依赖固定桶直方图（P50/P99/max）、命中率、文件/redo/WAL 大小、compact 次数/耗时、key/undo/redo/版本；`Snapshot` 不可变；Micrometer `compileOnly`，23 个 gauge | ✅ 完成 |
 | 7 | **P3-7** | **备份/快照 API** | `SnapshotManager.java`, `SnapshotException.java` | 受 `ContentFileAccess` 扁平 URI 限制，同目录平铺 `<name>.snapshot.<tag>.regbin/.redo/.wal/.manifest.json`；manifest 含 size+CRC32；恢复需先 `close()`，校验后 `.restore.tmp`/`.restore.bak` 原子替换并移除快照外日志；默认保留 5 份 | ✅ 完成 |
-| 8 | **P3-8** | **文档与迁移指南** | `docs/API.md`, `docs/MIGRATION_GUIDE.md` | V1/V2/V3/V4 兼容矩阵；自动迁移/`.legacy.bak`/`MigrationReport`/失败回滚；`autoCompact/redo/flush` 调参建议；明确 `getRelations()` 不是公开变更入口 | ✅ 完成 |
+| 8 | **P3-8** | **文档与迁移指南** | `docs/registry/API.md`, `docs/registry/MIGRATION_GUIDE.md` | V1/V2/V3/V4 兼容矩阵；自动迁移/`.legacy.bak`/`MigrationReport`/失败回滚；`autoCompact/redo/flush` 调参建议；明确 `getRelations()` 不是公开变更入口 | ✅ 完成 |
 
 #### 依赖关系
 
-```
+```text
 P3-0 ──► P3-1 ──► P3-2 ──► P3-3
                      │
                      └──► P3-4（唯一改磁盘格式项，需评审后再动手）
@@ -276,10 +276,10 @@ P3-3 ──► P3-6
 
 | 产出 | 路径 | 说明 | 状态 |
 |------|------|------|------|
-| **设计文档** | `docs/DESIGN_DOC.md` | 分层架构、内存模型、锁/事件、redo/WAL、compact、TTL、导入导出、快照、版本演进、D1-D12 | ✅ P3-0/P3-8 |
-| **格式文档** | `docs/FORMAT_V3.md` | V3/V4 字节级布局、索引/关系/TTL 段、redo/WAL 记录、CRC、V1/V2 差异 | ✅ P3-0 |
-| **API 文档** | `docs/API.md` | 读写/类型/关系/事务/Schema/TTL/监听/指标/导入导出/快照 API 与示例、调优建议 | ✅ P3-8 |
-| **迁移指南** | `docs/MIGRATION_GUIDE.md` | V1/V2/V3/V4 兼容矩阵、自动迁移、`.legacy.bak`、`MigrationReport`、失败回滚、破坏性变化 | ✅ P3-8 |
+| **设计文档** | `docs/registry/DESIGN_DOC.md` | 分层架构、内存模型、锁/事件、redo/WAL、compact、TTL、导入导出、快照、版本演进、D1-D12 | ✅ P3-0/P3-8 |
+| **格式文档** | `docs/registry/FORMAT_V3.md` | V3/V4 字节级布局、索引/关系/TTL 段、redo/WAL 记录、CRC、V1/V2 差异 | ✅ P3-0 |
+| **API 文档** | `docs/registry/API.md` | 读写/类型/关系/事务/Schema/TTL/监听/指标/导入导出/快照 API 与示例、调优建议 | ✅ P3-8 |
+| **迁移指南** | `docs/registry/MIGRATION_GUIDE.md` | V1/V2/V3/V4 兼容矩阵、自动迁移、`.legacy.bak`、`MigrationReport`、失败回滚、破坏性变化 | ✅ P3-8 |
 | **单测套件** | `app/pandaLibrary/src/test/.../Registry/` | 27 个 Registry 测试类（257 用例）+ `ExampleUnitTest`（1）= 258；debug+release 各跑一遍 | ✅ 已达标 |
 | **压测套件** | `app/pandaLibrary/src/androidTest/...` | 10k ops/s 持续 5 分钟无错误 | ⏳ Phase 4 |
 | **崩溃恢复测试** | `RegistryRedoRecoveryTest` / `FileBackendSaveDurabilityTest` | 裸 JVM 模拟未落盘 + 在途快照，已覆盖 | ✅ 已达标（真机断电仍建议补） |

@@ -2,7 +2,7 @@
 
 > 适用版本：`v3.0` 起的 HttpUtils（对应提交 `75a22f9`、`b66eb0c` 及其后续）
 > 面向对象：已在使用 `cn.panda.utils.library.HttpUtils` 的 Kotlin / Java 调用方
-> 相关文档：[`USAGE_KT.md`](../app/pandaLibrary/src/main/java/cn/panda/utils/library/HttpUtils/USAGE_KT.md)、[`USAGE_JAVA.md`](../app/pandaLibrary/src/main/java/cn/panda/utils/library/HttpUtils/USAGE_JAVA.md)、[`HTTP_PLAN.md`](HTTP_PLAN.md)
+> 相关文档：[`USAGE_KT.md`](USAGE_KT.md)、[`USAGE_JAVA.md`](USAGE_JAVA.md)、[`HTTP_PLAN.md`](HTTP_PLAN.md)
 
 ---
 

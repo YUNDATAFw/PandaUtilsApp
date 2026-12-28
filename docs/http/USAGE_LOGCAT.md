@@ -372,7 +372,7 @@ enum class InterceptorType {
 
 输出内容：HTTP 方法、URL、状态码、请求耗时、响应体（格式化 + 脱敏）。
 
-```
+```text
 ================== REQUEST START ==================
 GET https://api.example.com/users?page=1
 {Authorization: Bearer ****}
@@ -395,7 +395,7 @@ val interceptor = logCat.getInterceptor(LogCat.InterceptorType.BASIC)
 
 输出内容：BASIC 的全部内容 + 请求头/响应头完整输出、请求体/响应体详细内容、**连接耗时**、**传输速度**、**响应体大小**。
 
-```
+```text
 +------------------------------------------------------------------+
 |                        REQUEST DETAIL                            |
 +------------------------------------------------------------------+
@@ -448,7 +448,7 @@ val interceptor = logCat.getInterceptor(LogCat.InterceptorType.DETAILED)
 
 专为上传/下载场景设计，**不读取响应体**（避免大文件 OOM），仅记录传输元信息：
 
-```
+```text
 +------------------------------------------------------------------+
 |                     UPLOAD TRANSFER LOG                           |
 +------------------------------------------------------------------+
@@ -487,7 +487,7 @@ LogCat.builder().formatJson(false) // 关闭格式化，原始字符串输出
 
 格式化效果：
 
-```
+```text
 // 原始
 {"name":"Alice","age":30,"address":{"city":"Beijing","zip":"100000"}}
 
@@ -636,12 +636,12 @@ LogCat.builder()
 ### 输出格式
 
 所有手动日志的输出格式为：
-```
+```text
 [Tag] [时间戳] [线程名] 消息内容
 ```
 
 例如：
-```
+```text
 [MyModule] [2026-06-28 10:30:00.123] [main] User token: bearer ****
 ```
 

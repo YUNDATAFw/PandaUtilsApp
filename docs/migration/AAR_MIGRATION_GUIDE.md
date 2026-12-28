@@ -243,12 +243,12 @@ LogSinks.default = LogSink { _, _, msg -> println(msg) }
 ## 11. 联系与反馈
 
 - 代码仓库：`app/pandaLibrary`（`master` 分支最新为 v3.2）
-- 完整变更日志：`docs/HTTP_PLAN.md`、`docs/HTTP_MIGRATION.md`
-- 使用文档：`USAGE_KT.md`、`USAGE_JAVA.md`、`USAGE_LOGCAT.md`、`USAGE_LOGCAT_JAVA.md`
-- 蓝牙文档：`BluetoothUtils/USAGE_BLUETOOTH_KT.md`、`BluetoothUtils/USAGE_BLUETOOTH_JAVA.md`
-- 日志文档：`docs/APPLOGGER.md`
+- 完整变更日志：[`HTTP_PLAN.md`](../http/HTTP_PLAN.md)、[`HTTP_MIGRATION.md`](../http/HTTP_MIGRATION.md)
+- 使用文档：[`USAGE_KT.md`](../http/USAGE_KT.md)、[`USAGE_JAVA.md`](../http/USAGE_JAVA.md)、[`USAGE_LOGCAT.md`](../http/USAGE_LOGCAT.md)、[`USAGE_LOGCAT_JAVA.md`](../http/USAGE_LOGCAT_JAVA.md)
+- 蓝牙文档：[`USAGE_BLUETOOTH_KT.md`](../bluetooth/USAGE_BLUETOOTH_KT.md)、[`USAGE_BLUETOOTH_JAVA.md`](../bluetooth/USAGE_BLUETOOTH_JAVA.md)
+- 日志文档：[`APPLOGGER.md`](../applogger/APPLOGGER.md)
 
-> 如遇未覆盖的问题，请对照 `docs/HTTP_MIGRATION.md` §7「升级步骤建议」逐项排查，或提 Issue 附上最小复现 Demo。
+> 如遇未覆盖的问题，请对照 [`HTTP_MIGRATION.md`](../http/HTTP_MIGRATION.md) §7「升级步骤建议」逐项排查，或提 Issue 附上最小复现 Demo。
 
 ---
 
@@ -273,7 +273,7 @@ LogSinks.default = LogSink { _, _, msg -> println(msg) }
 - **超限行为明确**：
   - 单条消息超过 `maxMessageBytes`（默认 64KB）在压缩/加密前直接失败为 `BtError.Protocol(stage=SEND)`，不发送任何帧；**不会自动拆成多条消息**；上限以内按 MTU 自动分片/重组；
   - 文件超过 `maxTransferBytes`（默认 64MB）或分块数 > 65535 时立即失败。
-- 详情见 `BluetoothUtils/USAGE_BLUETOOTH_KT.md` §11 与 Java 文档 §10。
+- 详情见 [`USAGE_BLUETOOTH_KT.md`](../bluetooth/USAGE_BLUETOOTH_KT.md) §11 与 [Java 文档](../bluetooth/USAGE_BLUETOOTH_JAVA.md) §10。
 
 ### 12.2 AppLogger
 
@@ -281,4 +281,4 @@ LogSinks.default = LogSink { _, _, msg -> println(msg) }
 - 新增索引模式：`setIndexEnabled(true)`、`isIndexEnabled()`、`rebuildIndexAsync()`、`getLogsWithIndex(filter, limit)`、`getLogsWithIndexReverse(filter, limit)`；索引按文件粒度缓存，文件变化自动重建。
 - `getLogs()` / `getLogs(filter)` 标记 `@Deprecated`，内部改为复用分页实现，建议迁移到分页接口避免全量加载。
 - 新增 `AppLoggerPerformanceTest`：10,000 条二进制日志下前 3 页（每页 500 条）读取 < 1s。
-- 完整用法见 `docs/APPLOGGER.md`。
+- 完整用法见 [`APPLOGGER.md`](../applogger/APPLOGGER.md)。

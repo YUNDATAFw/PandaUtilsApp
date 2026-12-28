@@ -441,7 +441,7 @@ public enum InterceptorType {
 
 输出 HTTP 方法、URL、状态码、耗时、响应体。
 
-```
+```text
 ================== REQUEST START ==================
 GET https://api.example.com/users?page=1
 {Authorization: Bearer ****}
@@ -464,7 +464,7 @@ Interceptor interceptor = logCat.getInterceptor(LogCat.InterceptorType.BASIC);
 
 输出 BASIC 全部内容 + 请求/响应头、body 详情、连接耗时、传输速度、响应体大小。
 
-```
+```text
 +------------------------------------------------------------------+
 |                        REQUEST DETAIL                            |
 +------------------------------------------------------------------+
@@ -515,7 +515,7 @@ Interceptor interceptor = logCat.getInterceptor(LogCat.InterceptorType.DETAILED)
 
 专为大文件上传/下载设计，不读取 body，仅记录传输元信息。
 
-```
+```text
 +------------------------ FILE TRANSFER LOG -----------------------+
 URL: https://api.example.com/upload
 Size: 15.25 MB
@@ -553,7 +553,7 @@ LogCat.builder().formatJson(false);
 
 支持 `{}` 和 `[]` 开头的 JSON，解析失败输出原始字符串。格式化效果：
 
-```
+```text
 // 原始
 {"name":"Alice","address":{"city":"Beijing"}}
 
@@ -694,7 +694,7 @@ LogCat 可不作为拦截器，直接当作日志工具使用。手动日志同�
 
 ### 输出格式
 
-```
+```text
 [Tag] [时间戳] [线程名] 消息内容
 ```
 
@@ -750,7 +750,7 @@ H1-1 起，LogCat **不再读取并重建 Response**，而是用 `peekBody()` �
 | `application/octet-stream` / protobuf | 仅输出 `[Binary Data: 大小]` |
 | 普通文本 / JSON | 完整读取并输出 |
 
-```
+```text
 // MultipartBody 输出
 [Multipart Data]
 Part[0]: Content-Disposition: form-data; name="name" (Size: 4 B)

@@ -57,7 +57,7 @@
 
 ## 4. 架构分层与包结构
 
-```
+```text
 App 调用层       BluetoothClient.create(context) { Builder }
 API 层           BluetoothClient / BtLink / BtServer / BtScanner / BtPermissions / BtBody / BtTransfer
 会话层           BtCallbackEngine（串行、非递归、完成一次、异常隔离、msgId 等待者）
@@ -69,7 +69,7 @@ API 层           BluetoothClient / BtLink / BtServer / BtScanner / BtPermission
 平台层           Nordic BleManager / Android BLE API / BtPermissions / LogSink
 ```
 
-```
+```text
 app/pandaLibrary/src/main/java/cn/panda/utils/library/BluetoothUtils/
 ├── client/       BluetoothClient.kt, BtConfig.kt, BtServer.kt
 ├── scan/         BtScanner.kt, BtDevice.kt, ScanFilter.kt
@@ -244,7 +244,7 @@ transfer.cancel()
 
 ### 7.4 帧格式（含 Header 与元数据）
 
-```
+```text
 [ver:1 | type:1 | msgId:2 | seq:2 | total:2 | flags:1 | headerLen:2 | headerBytes | payloadLen:2 | payload | crc16:2]
 ```
 
@@ -360,7 +360,7 @@ if (result.isFailure) when (result.error) {
 
 ### 9.5 状态机与清理、日志
 
-```
+```text
 Idle → Advertising/Scanning → Connecting → Initializing(Discover→MTU→CCCD→DeviceInfo→[Auth])
      → Ready ⇄ Disconnected(backoff 重连) → FAILED(BtError) / CLOSED（终态，仅发一次）
 ```

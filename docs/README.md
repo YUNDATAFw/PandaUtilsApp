@@ -1,0 +1,218 @@
+# PandaUtilsApp 文档中心
+
+本文档中心按工具/模块分类整理 `PandaUtilsApp` 仓库中的 Android 工具库说明与使用文档，面向业务开发者、SDK 集成方和维护者。
+
+> 仓库根目录：`D:\AndroidStudio\Project\PandaUtilsApp`
+> 文档组织结构：`docs/<模块>/`
+> 约定：所有文档均为 UTF-8 Markdown，示例代码默认面向 Android `minSdk 24`。
+
+---
+
+## 1. 文档导航
+
+| 分类 | 模块/工具 | 文档入口 | 语言/形态 | 说明 |
+|------|-----------|----------|-----------|------|
+| 基础能力 | AppLogger | [applogger/APPLOGGER.md](applogger/APPLOGGER.md) | Java | 本地日志、分页查询、索引加速 |
+| 网络 | HttpUtils | [http/README.md](http/README.md) | Kotlin / Java | OkHttp 封装：请求、下载、SSE、WebSocket、LogCat |
+| 蓝牙 | BluetoothUtils | [bluetooth/README.md](bluetooth/README.md) | Kotlin / Java | BLE 双机通信、认证加密、文件传输 |
+| 存储 | Registry | [registry/README.md](registry/README.md) | Java | 嵌入式键值/关系/TTL 存储引擎 |
+| 存储 | Sql（SimpleSQLite / KeyValueStore） | [sql/README.md](sql/README.md) | Java | 轻量 SQLite 管理与 KV 存储 |
+| 文件 | Zip（ZipExtractor） | [zip/README.md](zip/README.md) | Java | 异步/同步 ZIP 解压与安全防护 |
+| 基础工具 | Utils（Base64/ByteArray/String/Url/File/DeviceInfo/Crash） | [utils/README.md](utils/README.md) | Kotlin / Java | 常用基础工具集合 |
+| 多媒体 | MusicPlayer | [musicplayer/README.md](musicplayer/README.md) | Java | 基于 Media3 ExoPlayer 的音乐播放模块 |
+| UI 组件 | Watch | [watch/README.md](watch/README.md) | Java | 手表端 Fragment 对话框组件 |
+| 迁移 | AAR 升级迁移 | [migration/AAR_MIGRATION_GUIDE.md](migration/AAR_MIGRATION_GUIDE.md) | 文档 | 从 v2 升级到 v3.2+ 的迁移指引 |
+
+---
+
+## 2. 模块架构总览
+
+```mermaid
+flowchart TB
+    App["业务 App"] --> Library["pandaLibrary"]
+
+    subgraph Core["pandaLibrary 核心工具"]
+        AppLogger["AppLogger 日志"]
+        Http["HttpUtils 网络"]
+        Bt["BluetoothUtils 蓝牙"]
+        Registry["Registry 存储引擎"]
+        Sql["Sql SQLite / KV"]
+        Zip["Zip ZIP 解压"]
+        Utils["Utils 基础工具"]
+    end
+
+    subgraph Modules["独立 Library 模块"]
+        Music["PandaLibrary-MusicPlayer"]
+        Watch["PandaLibrary-Watch"]
+    end
+
+    Library --> Core
+    App --> Modules
+    Utils --> Zip
+    Registry --> Utils
+    Sql --> Utils
+    Http --> Utils
+    Bt --> Utils
+```
+
+### 2.1 依赖关系速览
+
+```mermaid
+flowchart LR
+    AppLogger["AppLogger"]
+    Http["HttpUtils"]
+    Bt["BluetoothUtils"]
+    Registry["Registry"]
+    Sql["Sql"]
+    Zip["Zip"]
+    Utils["基础工具"]
+
+    AppLogger -.-> Utils
+    Http -.-> Utils
+    Bt -.-> Utils
+    Registry -.-> Utils
+    Sql -.-> Utils
+    Zip -.-> Utils
+```
+
+> 说明：虚线表示可复用基础工具，并非所有类都有编译期强依赖；实际依赖关系以各模块源码为准。
+
+---
+
+## 3. 按场景快速查找
+
+| 需求 | 推荐入口 |
+|------|----------|
+| 记录本地运行日志并在 App 内分页查看 | [AppLogger](applogger/APPLOGGER.md) |
+| 发起 HTTP 请求、下载文件、上传、SSE、WebSocket | [HttpUtils Kotlin](http/USAGE_KT.md) / [HttpUtils Java](http/USAGE_JAVA.md) |
+| 配置 HTTP 请求日志与脱敏 | [LogCat Kotlin](http/USAGE_LOGCAT.md) / [LogCat Java](http/USAGE_LOGCAT_JAVA.md) |
+| 两台 Android 设备通过 BLE 互发消息/文件 | [BluetoothUtils](bluetooth/README.md) |
+| 保存结构化键值、关系、TTL 配置数据 | [Registry](registry/README.md) |
+| 快速做本地表增删改查或简单 KV 缓存 | [Sql](sql/README.md) |
+| 异步解压 ZIP 并显示进度 | [Zip](zip/README.md) |
+| 字符串校验/脱敏/格式化、Base64、字节数组转换 | [Utils](utils/README.md) |
+| 文件读写、复制、搜索、哈希、压缩 | [FileUtils](utils/FileUtils.md) |
+| 获取设备型号/系统/电池/网络/存储信息 | [DeviceInfoUtils](utils/DeviceInfoUtils.md) |
+| 捕获全局未处理异常并写入崩溃日志 | [CrashHandler](utils/CrashHandler.md) |
+| 构建带多域名的 URL | [UrlBuilder](utils/UrlBuilder.md) |
+| 音乐播放、歌词同步、播放列表 | [MusicPlayer](musicplayer/README.md) |
+| 手表端弹窗/对话框队列 | [Watch](watch/README.md) |
+| 从 AAR v2 升级到 v3.2+ | [AAR 迁移指南](migration/AAR_MIGRATION_GUIDE.md) |
+
+---
+
+## 4. 文档目录结构
+
+```text
+docs/
+├── README.md                          # 本文档总索引
+├── applogger/
+│   └── APPLOGGER.md                   # AppLogger 使用与查询指南
+├── bluetooth/
+│   ├── README.md                      # 蓝牙模块总览
+│   ├── USAGE_BLUETOOTH_KT.md          # Kotlin 使用文档
+│   ├── USAGE_BLUETOOTH_JAVA.md        # Java 使用文档
+│   └── BLUETOOTH_PLAN.md              # 蓝牙模块设计与实施记录
+├── http/
+│   ├── README.md                      # HTTP 模块总览
+│   ├── USAGE_KT.md                    # Kotlin HTTP 客户端
+│   ├── USAGE_JAVA.md                  # Java HTTP 客户端
+│   ├── USAGE_LOGCAT.md                # Kotlin LogCat 拦截器
+│   ├── USAGE_LOGCAT_JAVA.md           # Java LogCat 拦截器
+│   ├── HTTP_MIGRATION.md              # v3 行为变更清单
+│   └── HTTP_PLAN.md                   # HTTP 重构规划与记录
+├── registry/
+│   ├── README.md                      # Registry 模块总览
+│   ├── API.md                         # API 使用指南
+│   ├── DESIGN_DOC.md                  # 设计文档
+│   ├── FORMAT_V3.md                   # V3/V4 磁盘格式规范
+│   └── MIGRATION_GUIDE.md             # V1/V2 迁移指南
+├── sql/
+│   ├── README.md                      # SQL 模块总览
+│   ├── SimpleSQLite.md                # SQLite 管理工具
+│   └── KeyValueStore.md               # KV 存储工具
+├── zip/
+│   └── README.md                      # ZIP 解压工具
+├── utils/
+│   ├── README.md                      # 基础工具总览
+│   ├── Base64Utils.md                 # Base64 转换
+│   ├── ByteArrayUtils.md              # 字节数组转换/哈希
+│   ├── StringUtils.md                 # 字符串工具
+│   ├── UrlBuilder.md                  # URL 构建器
+│   ├── FileUtils.md                   # 文件工具
+│   ├── DeviceInfoUtils.md             # 设备信息
+│   └── CrashHandler.md                # 崩溃处理
+├── musicplayer/
+│   └── README.md                      # 音乐播放模块
+├── watch/
+│   └── README.md                      # 手表端对话框组件
+└── migration/
+    └── AAR_MIGRATION_GUIDE.md         # AAR 升级迁移指南
+```
+
+---
+
+## 5. 模块与源码路径对照
+
+| 模块 | 源码位置 | 构建模块 |
+|------|----------|----------|
+| AppLogger | `app/pandaLibrary/src/main/java/cn/panda/utils/library/AppLogger.java` | `:app:pandaLibrary` |
+| HttpUtils | `app/pandaLibrary/src/main/java/cn/panda/utils/library/HttpUtils/` | `:app:pandaLibrary` |
+| BluetoothUtils | `app/pandaLibrary/src/main/java/cn/panda/utils/library/BluetoothUtils/` | `:app:pandaLibrary` |
+| Registry | `app/pandaLibrary/src/main/java/cn/panda/utils/library/Registry/` | `:app:pandaLibrary` |
+| Sql | `app/pandaLibrary/src/main/java/cn/panda/utils/library/Sql/` | `:app:pandaLibrary` |
+| Zip | `app/pandaLibrary/src/main/java/cn/panda/utils/library/Zip/` | `:app:pandaLibrary` |
+| Utils | `app/pandaLibrary/src/main/java/cn/panda/utils/library/*.java`、`*.kt` | `:app:pandaLibrary` |
+| MusicPlayer | `app/PandaLibrary-MusicPlayer/src/main/java/cn/panda/utils/library/MusicPlayer/` | `:app:PandaLibrary-MusicPlayer` |
+| Watch | `app/PandaLibrary-Watch/src/main/java/cn/panda/utils/library/watch/watch/` | `:app:PandaLibrary-Watch` |
+
+---
+
+## 6. 通用集成说明
+
+### 6.1 模块依赖
+
+在 `settings.gradle.kts` 中已经包含：
+
+```kotlin
+include(":app")
+include(":app:pandaLibrary")
+include(":app:PandaLibrary-MusicPlayer")
+include(":app:PandaLibrary-Watch")
+```
+
+业务 App 按需依赖：
+
+```kotlin
+dependencies {
+    implementation(project(":app:pandaLibrary"))
+    // 可选：
+    // implementation(project(":app:PandaLibrary-MusicPlayer"))
+    // implementation(project(":app:PandaLibrary-Watch"))
+}
+```
+
+### 6.2 最低版本与语言
+
+- `pandaLibrary`：`minSdk 24`、`compileSdk 35`、JVM 11。
+- Kotlin 与 Java 均可调用；Kotlin 工具类对 Java 的调用方式（是否需要 `.INSTANCE`）以各工具文档为准。
+- 需要动态权限的能力（蓝牙、定位/网络状态、存储等）由业务 App 自行申请，工具库只做能力判断与调用。
+
+### 6.3 文档阅读约定
+
+- 每个模块目录的 `README.md` 提供模块定位、能力清单、目录入口与图示。
+- 具体用法优先查阅对应工具的 `USAGE_*` / 详细文档。
+- 文档中的代码块均标注语言；Mermaid 图示可直接在支持 GFM + Mermaid 的 Markdown 查看器中渲染。
+- 代码示例以源码签名为准；若文档与源码不一致，请以源码为准并提交文档修正。
+
+---
+
+## 7. 版本与维护
+
+- 当前 `pandaLibrary` 版本基线：v3.2 及之后的未发版增强。
+- 最近完成的重点：BluetoothUtils 双机流程稳定化、AppLogger 分页/索引查询、AAR 迁移指南更新。
+- 维护文档时请同步检查：
+  1. 相对链接是否可打开；
+  2. 代码块是否闭合；
+  3. Mermaid 语法是否可渲染；
+  4. API 签名是否与源码一致。

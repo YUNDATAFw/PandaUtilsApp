@@ -46,7 +46,7 @@ AppLogger.e("Network", "请求失败", exception);
 
 `BINARY_ONLY` / `BOTH` 每条日志的字节布局（用于排查和外部解析）：
 
-```
+```text
 [1B 魔数 0x7A][1B 版本 0x01][1B 级别][8B 毫秒时间戳]
 [1B TAG长度][N B TAG UTF-8]
 [2B 消息长度][N B 消息 UTF-8]
