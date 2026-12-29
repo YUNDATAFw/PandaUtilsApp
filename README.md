@@ -13,10 +13,10 @@ PandaUtilsApp 是一个 Android 工具库与集成示例工程，包含核心库
 
 | 模块 | 构建路径 | 说明 | Maven Central |
 |------|----------|------|---------------|
-| pandaLibrary 核心库 | `:app:pandaLibrary` | AppLogger、HttpUtils、BluetoothUtils、Registry、Sql、Zip、基础 Utils | 已发布 `panda-library` |
+| pandaLibrary 核心库 | `:app:pandaLibrary` | AppLogger、HttpUtils、BluetoothUtils、PermissionHelper、Registry、Sql、Zip、基础 Utils | 已发布 `panda-library` |
 | MusicPlayer | `:app:PandaLibrary-MusicPlayer` | 基于 Media3 ExoPlayer 的音乐播放、歌词、播放列表、MediaSession | 已发布 `music-player` |
 | Watch | `:app:PandaLibrary-Watch` | 手表端 Fragment 对话框、层级与队列管理 | **未发布（开发未完成）** |
-| 示例 App | `:app` | 单机自检 / 双机互发测试页面等 | 不发布 |
+| 示例 App | `:app` | 侧边栏导航测试台：Bluetooth 调试测试、权限测试页面等 | 不发布 |
 
 各模块使用文档：
 
@@ -24,6 +24,7 @@ PandaUtilsApp 是一个 Android 工具库与集成示例工程，包含核心库
 - [AppLogger](docs/applogger/APPLOGGER.md)
 - [HttpUtils](docs/http/README.md)
 - [BluetoothUtils](docs/bluetooth/README.md)
+- [PermissionHelper 权限工具](docs/permission/README.md)
 - [Registry](docs/registry/README.md)
 - [Sql（SimpleSQLite / KeyValueStore）](docs/sql/README.md)
 - [Zip（ZipExtractor）](docs/zip/README.md)
@@ -64,7 +65,20 @@ dependencies {
 }
 ```
 
-`1.0.0-alpha01` 为第一个 Alpha 版本，已通过 GPG 签名并发布到 Maven Central。版本发布流程、签名配置和产物说明见 [Maven Central 发布指南](docs/publishing/README.md)。
+`1.0.0-alpha01` 为第一个 Alpha 版本，已通过 GPG 签名并发布到 Maven Central。下一个版本 `1.0.0-alpha02` 已包含权限工具，目前尚未上传到 Maven Central；版本发布流程、签名配置和产物说明见 [Maven Central 发布指南](docs/publishing/README.md)。
+
+### 权限工具（PermissionHelper）
+
+核心库新增 `cn.panda.utils.library.permission` 权限工具：
+
+- 运行时权限状态查询与 `ActivityResult` 申请封装（`PermissionHelper` / `PermissionRequester`）
+- 按 Android 版本自动映射常见权限预设（`PermissionPresets`）
+- 特殊权限状态查询与设置页跳转，失败自动回退应用详情页（`SpecialAccessHelper` / `SettingsNavigator`）
+- AppOps 细粒度权限查询（`AppOpsHelper`）
+- Manifest 全量权限声明与授权状态扫描（`ManifestPermissionScanner`）
+- 独立 `permission.root` 实验性 Root 可用性检测与 `su` 授权请求，强制 `@ExperimentalRootApi` OptIn，尚未经过真机 Root 验证
+
+详细说明、版本适配矩阵与 Kotlin/Java 示例见 [权限工具文档](docs/permission/README.md)；示例 App 启动后可通过侧边栏进入「权限测试」页面查看演示。
 
 ---
 

@@ -9,7 +9,7 @@ plugins {
 }
 
 val pandaGroup = providers.gradleProperty("panda.group").getOrElse("io.github.yundatafw")
-val pandaVersion = providers.gradleProperty("panda.version").getOrElse("1.0.0-alpha01")
+val pandaVersion = providers.gradleProperty("panda.version").getOrElse("1.0.0-alpha02")
 val pandaProjectUrl = providers.gradleProperty("panda.projectUrl").getOrElse("https://github.com/yundatafw/PandaUtilsApp")
 val pandaScmConnection = providers.gradleProperty("panda.scm.connection").getOrElse("scm:git:https://github.com/yundatafw/PandaUtilsApp.git")
 val pandaScmDeveloperConnection = providers.gradleProperty("panda.scm.developerConnection").getOrElse("scm:git:ssh://git@github.com/yundatafw/PandaUtilsApp.git")
@@ -64,6 +64,7 @@ dependencies {
 
     api(libs.okhttp)
     api(libs.nordic.ble)
+    api(libs.androidx.activity)
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)

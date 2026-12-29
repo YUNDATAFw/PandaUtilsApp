@@ -51,7 +51,7 @@ dependencies {
 
 ```properties
 panda.group=io.github.yundatafw
-panda.version=1.0.0-alpha01
+panda.version=1.0.0-alpha02
 panda.projectUrl=https://github.com/yundatafw/PandaUtilsApp
 panda.scm.connection=scm:git:https://github.com/yundatafw/PandaUtilsApp.git
 panda.scm.developerConnection=scm:git:ssh://git@github.com/yundatafw/PandaUtilsApp.git
@@ -190,7 +190,7 @@ bundle 中每个产物都应包含 `.asc` 签名文件；同目录下还会生�
 
 ## 6. 后续版本发布注意事项
 
-1. **每次发布使用新版本号**：修改根目录 `gradle.properties` 中的 `panda.version`，例如 `1.0.0-alpha02`、`1.0.0-beta01`、`1.0.0`。已发布的版本号不能重复使用。
+1. **每次发布使用新版本号**：修改根目录 `gradle.properties` 中的 `panda.version`，例如 `1.0.0-alpha02`、`1.0.0-beta01`、`1.0.0`。已发布的版本号不能重复使用。当前 `gradle.properties` 已预设为 `1.0.0-alpha02`（包含权限工具，尚未上传/发布；正式上传前请再次确认）。
 2. **发布前运行测试**：至少执行 `./gradlew :app:pandaLibrary:testDebugUnitTest :app:testDebugUnitTest`。
 3. **确认签名公钥可获取**：如果更换签名密钥，需将新公钥上传到 `keyserver.ubuntu.com`，并同步更新 Gradle 用户目录下 `gradle.properties` 中的 `signing.keyId` / `signing.password` / `signing.secretKeyFile`。
 4. **凭据泄露处理**：如果 Central User Token 或私钥口令泄露，请立即在 Central Portal 撤销并重新生成 Token；私钥泄露时应生成新密钥并改用新密钥发布后续版本。

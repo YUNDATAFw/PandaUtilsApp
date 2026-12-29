@@ -18,7 +18,10 @@ import cn.panda.utils.library.BluetoothUtils.model.BtResult
 object BtPermissions {
 
     @JvmStatic
-    fun required(context: Context): List<String> = if (Build.VERSION.SDK_INT >= 31) {
+    fun required(context: Context): List<String> = requiredForApi(Build.VERSION.SDK_INT)
+
+    @JvmStatic
+    fun requiredForApi(apiLevel: Int): List<String> = if (apiLevel >= 31) {
         listOf(
             android.Manifest.permission.BLUETOOTH_SCAN,
             android.Manifest.permission.BLUETOOTH_CONNECT,

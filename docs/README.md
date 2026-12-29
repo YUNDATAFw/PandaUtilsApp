@@ -15,6 +15,7 @@
 | 基础能力 | AppLogger | [applogger/APPLOGGER.md](applogger/APPLOGGER.md) | Java | 本地日志、分页查询、索引加速 |
 | 网络 | HttpUtils | [http/README.md](http/README.md) | Kotlin / Java | OkHttp 封装：请求、下载、SSE、WebSocket、LogCat |
 | 蓝牙 | BluetoothUtils | [bluetooth/README.md](bluetooth/README.md) | Kotlin / Java | BLE 双机通信、认证加密、文件传输 |
+| 权限 | PermissionHelper | [permission/README.md](permission/README.md) | Kotlin / Java | 运行时权限查询/申请、特殊权限跳转、AppOps、Manifest 扫描、实验性 Root |
 | 存储 | Registry | [registry/README.md](registry/README.md) | Java | 嵌入式键值/关系/TTL 存储引擎 |
 | 存储 | Sql（SimpleSQLite / KeyValueStore） | [sql/README.md](sql/README.md) | Java | 轻量 SQLite 管理与 KV 存储 |
 | 文件 | Zip（ZipExtractor） | [zip/README.md](zip/README.md) | Java | 异步/同步 ZIP 解压与安全防护 |
@@ -40,6 +41,7 @@ flowchart TB
         Sql["Sql SQLite / KV"]
         Zip["Zip ZIP 解压"]
         Utils["Utils 基础工具"]
+        Permission["Permission 权限工具"]
     end
 
     subgraph Modules["独立 Library 模块"]
@@ -88,6 +90,7 @@ flowchart LR
 | 发起 HTTP 请求、下载文件、上传、SSE、WebSocket | [HttpUtils Kotlin](http/USAGE_KT.md) / [HttpUtils Java](http/USAGE_JAVA.md) |
 | 配置 HTTP 请求日志与脱敏 | [LogCat Kotlin](http/USAGE_LOGCAT.md) / [LogCat Java](http/USAGE_LOGCAT_JAVA.md) |
 | 两台 Android 设备通过 BLE 互发消息/文件 | [BluetoothUtils](bluetooth/README.md) |
+| 查询/申请运行时权限、跳转特殊权限、AppOps、Manifest 扫描 | [PermissionHelper](permission/README.md) |
 | 保存结构化键值、关系、TTL 配置数据 | [Registry](registry/README.md) |
 | 快速做本地表增删改查或简单 KV 缓存 | [Sql](sql/README.md) |
 | 异步解压 ZIP 并显示进度 | [Zip](zip/README.md) |
@@ -115,6 +118,8 @@ docs/
 │   ├── USAGE_BLUETOOTH_KT.md          # Kotlin 使用文档
 │   ├── USAGE_BLUETOOTH_JAVA.md        # Java 使用文档
 │   └── BLUETOOTH_PLAN.md              # 蓝牙模块设计与实施记录
+├── permission/
+│   └── README.md                      # 权限工具、特殊权限、AppOps、Manifest 扫描与实验性 Root
 ├── http/
 │   ├── README.md                      # HTTP 模块总览
 │   ├── USAGE_KT.md                    # Kotlin HTTP 客户端
@@ -163,6 +168,7 @@ docs/
 | AppLogger | `app/pandaLibrary/src/main/java/cn/panda/utils/library/AppLogger.java` | `:app:pandaLibrary` |
 | HttpUtils | `app/pandaLibrary/src/main/java/cn/panda/utils/library/HttpUtils/` | `:app:pandaLibrary` |
 | BluetoothUtils | `app/pandaLibrary/src/main/java/cn/panda/utils/library/BluetoothUtils/` | `:app:pandaLibrary` |
+| PermissionHelper | `app/pandaLibrary/src/main/java/cn/panda/utils/library/permission/`（Root 在 `permission/root/`） | `:app:pandaLibrary` |
 | Registry | `app/pandaLibrary/src/main/java/cn/panda/utils/library/Registry/` | `:app:pandaLibrary` |
 | Sql | `app/pandaLibrary/src/main/java/cn/panda/utils/library/Sql/` | `:app:pandaLibrary` |
 | Zip | `app/pandaLibrary/src/main/java/cn/panda/utils/library/Zip/` | `:app:pandaLibrary` |
@@ -200,7 +206,7 @@ dependencies {
 
 - `pandaLibrary`：`minSdk 24`、`compileSdk 35`、JVM 11。
 - Kotlin 与 Java 均可调用；Kotlin 工具类对 Java 的调用方式（是否需要 `.INSTANCE`）以各工具文档为准。
-- 需要动态权限的能力（蓝牙、定位/网络状态、存储等）由业务 App 自行申请，工具库只做能力判断与调用。
+- 普通运行时权限的查询与申请封装由 `PermissionHelper` / `PermissionRequester` 提供；特殊权限、AppOps、Manifest 扫描与实验性 Root 说明见 [权限工具文档](permission/README.md)。
 
 ### 6.3 文档阅读约定
 
@@ -214,7 +220,7 @@ dependencies {
 ## 7. 版本与维护
 
 - 当前 `pandaLibrary` 版本基线：v3.2 及之后的未发版增强。
-- 最近完成的重点：BluetoothUtils 双机流程稳定化、AppLogger 分页/索引查询、AAR 迁移指南更新。
+- 最近完成的重点：新增 PermissionHelper 权限工具（运行时权限、特殊权限、AppOps、Manifest 扫描、实验性 Root）、BluetoothUtils 双机流程稳定化、AppLogger 分页/索引查询、AAR 迁移指南更新。
 - 维护文档时请同步检查：
   1. 相对链接是否可打开；
   2. 代码块是否闭合；
