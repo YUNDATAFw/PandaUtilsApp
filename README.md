@@ -32,6 +32,7 @@ PandaUtilsApp 是一个 Android 工具库示例与集成工程，包含 `pandaLi
 - [MusicPlayer](docs/musicplayer/README.md)
 - [Watch](docs/watch/README.md)
 - [AAR 升级迁移指南](docs/migration/AAR_MIGRATION_GUIDE.md)
+- [Maven Central 发布指南](docs/publishing/README.md)
 
 ### 构建与测试
 
@@ -69,6 +70,19 @@ dependencies {
     // implementation(project(":app:PandaLibrary-Watch"))
 }
 ```
+
+### Maven Central 引入
+
+已发布的模块坐标为：
+
+```kotlin
+dependencies {
+    implementation("io.github.yundatafw:panda-library:1.0.0-alpha01")
+    implementation("io.github.yundatafw:music-player:1.0.0-alpha01")
+}
+```
+
+`PandaLibrary-Watch` 暂不发布到 Maven Central。完整坐标、版本发布流程与签名配置见 [Maven Central 发布指南](docs/publishing/README.md)。
 
 ### AAR 引入
 

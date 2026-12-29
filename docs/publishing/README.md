@@ -1,0 +1,196 @@
+# Maven Central 发布指南
+
+本文档说明 `PandaUtilsApp` 中可发布模块的 Maven Central（Central Portal）发布配置、版本发布流程以及依赖坐标。
+
+> 返回 [文档中心](../README.md) · 根目录 [README](../../README.md)
+
+---
+
+## 1. 发布范围与坐标
+
+当前发布到 Maven Central 的模块为：
+
+| 模块 | Maven 坐标 | 构建路径 |
+|------|------------|----------|
+| 核心库 | `io.github.yundatafw:panda-library:1.0.0-alpha01` | `:app:pandaLibrary` |
+| 音乐播放 | `io.github.yundatafw:music-player:1.0.0-alpha01` | `:app:PandaLibrary-MusicPlayer` |
+
+`PandaLibrary-Watch` 暂不发布到 Maven Central，也不参与 `stageMavenCentralBundle` / `uploadToMavenCentral` 流程。
+
+### 1.1 使用方依赖
+
+在业务工程的 `settings.gradle.kts` / `settings.gradle` 中确保包含 `mavenCentral()`，然后在模块依赖中添加：
+
+```kotlin
+dependencies {
+    implementation("io.github.yundatafw:panda-library:1.0.0-alpha01")
+    implementation("io.github.yundatafw:music-player:1.0.0-alpha01")
+}
+```
+
+```groovy
+dependencies {
+    implementation 'io.github.yundatafw:panda-library:1.0.0-alpha01'
+    implementation 'io.github.yundatafw:music-player:1.0.0-alpha01'
+}
+```
+
+每个 release 产物包含：
+
+- `*.aar`：Android Library 产物
+- `*-sources.jar`：源码包
+- `*-javadoc.jar`：Dokka 生成的文档包
+- `*.pom` 与 `*.module`：Maven POM 和 Gradle Module Metadata
+- 以上文件的 `.asc` GPG 签名及校验和文件
+
+---
+
+## 2. 构建配置
+
+根目录 `gradle.properties` 保存公共发布元数据（可提交到 Git）：
+
+```properties
+panda.group=io.github.yundatafw
+panda.version=1.0.0-alpha01
+panda.projectUrl=https://github.com/yundatafw/PandaUtilsApp
+panda.scm.connection=scm:git:https://github.com/yundatafw/PandaUtilsApp.git
+panda.scm.developerConnection=scm:git:ssh://git@github.com/yundatafw/PandaUtilsApp.git
+panda.developer.id=yundatafw
+panda.developer.name=yundatafw
+panda.developer.email=air114514homo@outlook.com
+panda.license.name=The Apache License, Version 2.0
+panda.license.url=https://www.apache.org/licenses/LICENSE-2.0.txt
+```
+
+两个发布模块的 `build.gradle.kts` 均启用了：
+
+- `maven-publish`：创建 `release` publication，并发布到根目录 `build/maven-central-staging` 本地暂存仓库
+- `signing`：读取 Gradle 属性后对所有 publication 产物执行 GPG 签名
+- `android.publishing.singleVariant("release")`：生成 AAR、sources jar 与 javadoc jar
+- POM 元数据：`name`、`description`、`url`、`licenses`、`developers`、`scm`
+
+根目录 `build.gradle.kts` 提供以下发布任务：
+
+| 任务 | 说明 |
+|------|------|
+| `cleanMavenCentralStaging` | 清空 `build/maven-central-staging`、bundle zip 与 deployment id 文件 |
+| `stageMavenCentralBundle` | 发布两个模块到本地暂存目录，并打包生成 `build/maven-central-bundle.zip` |
+| `uploadToMavenCentral` | 将 bundle 上传到 Central Portal，使用 `USER_MANAGED` 模式，记录 deployment id |
+| `checkMavenCentralDeployment` | 查询 deployment 状态，可用 `-PdeploymentId=...` 指定 |
+| `publishMavenCentralDeployment` | 将已通过验证（`VALIDATED`）的 deployment 正式发布，**不可撤销** |
+
+---
+
+## 3. 本机凭据与签名配置
+
+敏感信息只放在当前用户的 `~/.gradle/gradle.properties`，**不要**提交到仓库或写入项目内的 `gradle.properties`：
+
+```properties
+mavenCentralUsername=<Central Portal User Token 用户名>
+mavenCentralPassword=<Central Portal User Token 密码>
+signing.keyId=<GPG 密钥 ID 后 8 位十六进制>
+signing.password=<GPG 私钥口令>
+signing.secretKeyFile=C:/Users/<用户名>/.gradle/keys/panda-utils-signing/secret.asc
+```
+
+也可以使用 `signing.secretKey` 直接提供 ASCII armored 私钥文本，但推荐使用 `signing.secretKeyFile` 指向仓库外的私钥文件。
+
+### 3.1 当前项目使用的签名密钥
+
+| 项目 | 值 |
+|------|----|
+| 算法 | RSA 4096 |
+| Key ID（后 8 位） | `E8EF8297` |
+| 完整 Key ID | `C7C62922E8EF8297` |
+| 指纹 | `6C8D7F0F036161528F972C03C7C62922E8EF8297` |
+| 公钥 | 已上传到 `keyserver.ubuntu.com` |
+| 本机私钥文件 | `C:/Users/LeiDell-U410/.gradle/keys/panda-utils-signing/secret.asc` |
+
+> **重要**：请妥善备份 `secret.asc` 和 `signing.password`。后续版本必须使用同一把密钥签名；私钥丢失后将无法继续使用该密钥发布新版本。**不要**把 `secret.asc`、口令或 Central Token 提交到 Git。
+
+### 3.2 凭据来源说明
+
+Central Portal User Token 由 Central 账号生成，格式为 `用户名:密码`。发布接口使用该值的 Base64 编码作为 `Authorization: Bearer <base64>`。`settings.xml` 中的 `<server>` 配置只对 Maven 生效，Gradle 发布脚本读取的是 `~/.gradle/gradle.properties` 中的 `mavenCentralUsername` / `mavenCentralPassword`。
+
+---
+
+## 4. 发布流程
+
+```mermaid
+flowchart TD
+    A["修改 gradle.properties 中的 panda.version"] --> B["./gradlew stageMavenCentralBundle"]
+    B --> C["检查 build/maven-central-staging 与 bundle zip"]
+    C --> D["./gradlew uploadToMavenCentral"]
+    D --> E["记录 deploymentId<br/>写入 build/maven-central-deployment-id.txt"]
+    E --> F["./gradlew checkMavenCentralDeployment"]
+    F --> G{"状态是否为 VALIDATED？"}
+    G -- "否，查看 errors" --> H["修复问题并提升版本号后重新上传"]
+    G -- "是" --> I["./gradlew publishMavenCentralDeployment"]
+    I --> J["等待状态变为 PUBLISHED<br/>同步到 Maven Central"]
+```
+
+### 4.1 本地构建并生成 bundle
+
+```bash
+./gradlew stageMavenCentralBundle
+```
+
+Windows 使用 `gradlew.bat`。执行完成后检查：
+
+- 暂存目录：`build/maven-central-staging/io/github/yundatafw/...`
+- 上传包：`build/maven-central-bundle.zip`
+
+bundle 中每个产物都应包含 `.asc` 签名文件；同目录下还会生成 `.md5`、`.sha1`、`.sha256`、`.sha512` 校验和。
+
+### 4.2 上传到 Central Portal
+
+```bash
+./gradlew uploadToMavenCentral
+```
+
+该任务使用 `publishingType=USER_MANAGED` 上传，并返回 deployment id。上传成功后 id 会写入 `build/maven-central-deployment-id.txt`。
+
+### 4.3 查询验证状态
+
+```bash
+./gradlew checkMavenCentralDeployment
+# 或指定某次 deployment
+./gradlew checkMavenCentralDeployment -PdeploymentId=4c3d5149-a592-427c-926c-508f79134204
+```
+
+目标状态为 `VALIDATED`，且 `errors` 为空。首次运行时 Central 可能还需要拉取公钥，状态短暂停留在 `PUBLISHING` 或返回临时错误，稍后重试查询即可。
+
+### 4.4 正式发布
+
+确认状态为 `VALIDATED` 后执行：
+
+```bash
+./gradlew publishMavenCentralDeployment
+# 或指定某次 deployment
+./gradlew publishMavenCentralDeployment -PdeploymentId=4c3d5149-a592-427c-926c-508f79134204
+```
+
+正式发布不可撤销，Maven Central 上的版本号不可覆盖。发布生效后，也可以登录 [Central Portal Deployments](https://central.sonatype.com/publishing/deployments) 查看状态或手动点击 Publish。
+
+---
+
+## 5. 首个 Alpha 发布记录
+
+| 项目 | 值 |
+|------|----|
+| 版本 | `1.0.0-alpha01` |
+| 命名空间 / groupId | `io.github.yundatafw` |
+| 发布模块 | `panda-library`、`music-player` |
+| 协议 | Apache License 2.0 |
+| Deployment ID | `4c3d5149-a592-427c-926c-508f79134204` |
+| 发布模式 | `USER_MANAGED` |
+
+---
+
+## 6. 后续版本发布注意事项
+
+1. **每次发布使用新版本号**：修改根目录 `gradle.properties` 中的 `panda.version`，例如 `1.0.0-alpha02`、`1.0.0-beta01`、`1.0.0`。已发布的版本号不能重复使用。
+2. **发布前运行测试**：至少执行 `./gradlew :app:pandaLibrary:testDebugUnitTest :app:testDebugUnitTest`。
+3. **确认签名公钥可获取**：如果更换签名密钥，需将新公钥上传到 `keyserver.ubuntu.com`，并同步更新 `~/.gradle/gradle.properties` 中的 `signing.keyId` / `signing.password` / `signing.secretKeyFile`。
+4. **凭据泄露处理**：如果 Central User Token 或私钥口令泄露，请立即在 Central Portal 撤销并重新生成 Token；私钥泄露时应生成新密钥并改用新密钥发布后续版本。
+5. **不要提交敏感文件**：`~/.gradle/gradle.properties`、`secret.asc`、`build/maven-central-*` 均不应加入 Git 仓库。

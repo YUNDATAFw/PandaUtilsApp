@@ -22,6 +22,7 @@
 | 多媒体 | MusicPlayer | [musicplayer/README.md](musicplayer/README.md) | Java | 基于 Media3 ExoPlayer 的音乐播放模块 |
 | UI 组件 | Watch | [watch/README.md](watch/README.md) | Java | 手表端 Fragment 对话框组件 |
 | 迁移 | AAR 升级迁移 | [migration/AAR_MIGRATION_GUIDE.md](migration/AAR_MIGRATION_GUIDE.md) | 文档 | 从 v2 升级到 v3.2+ 的迁移指引 |
+| 发布 | Maven Central 发布 | [publishing/README.md](publishing/README.md) | 文档 | 发布坐标、签名配置、Central Portal 发布流程 |
 
 ---
 
@@ -98,6 +99,7 @@ flowchart LR
 | 音乐播放、歌词同步、播放列表 | [MusicPlayer](musicplayer/README.md) |
 | 手表端弹窗/对话框队列 | [Watch](watch/README.md) |
 | 从 AAR v2 升级到 v3.2+ | [AAR 迁移指南](migration/AAR_MIGRATION_GUIDE.md) |
+| 查看或执行 Maven Central 发布 | [Maven Central 发布指南](publishing/README.md) |
 
 ---
 
@@ -146,8 +148,10 @@ docs/
 │   └── README.md                      # 音乐播放模块
 ├── watch/
 │   └── README.md                      # 手表端对话框组件
-└── migration/
-    └── AAR_MIGRATION_GUIDE.md         # AAR 升级迁移指南
+├── migration/
+│   └── AAR_MIGRATION_GUIDE.md         # AAR 升级迁移指南
+└── publishing/
+    └── README.md                      # Maven Central 发布指南
 ```
 
 ---
