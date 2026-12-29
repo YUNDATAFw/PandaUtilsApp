@@ -184,6 +184,7 @@ bundle 中每个产物都应包含 `.asc` 签名文件；同目录下还会生�
 | 协议 | Apache License 2.0 |
 | Deployment ID | `4c3d5149-a592-427c-926c-508f79134204` |
 | 发布模式 | `USER_MANAGED` |
+| 发布状态 | `PUBLISHED`，Maven Central 正式仓库已验证可下载 |
 
 ---
 
