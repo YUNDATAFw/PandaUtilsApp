@@ -83,7 +83,7 @@ panda.license.url=https://www.apache.org/licenses/LICENSE-2.0.txt
 
 ## 3. 本机凭据与签名配置
 
-敏感信息只放在当前用户的 `~/.gradle/gradle.properties`，**不要**提交到仓库或写入项目内的 `gradle.properties`：
+敏感信息只放在 Gradle 用户目录（`GRADLE_USER_HOME`，默认 `~/.gradle`；当前机器为 `D:/Android/ASData/.gradle`）下的 `gradle.properties`，**不要**提交到仓库或写入项目内的 `gradle.properties`：
 
 ```properties
 mavenCentralUsername=<Central Portal User Token 用户名>
@@ -104,13 +104,13 @@ signing.secretKeyFile=C:/Users/<用户名>/.gradle/keys/panda-utils-signing/secr
 | 完整 Key ID | `C7C62922E8EF8297` |
 | 指纹 | `6C8D7F0F036161528F972C03C7C62922E8EF8297` |
 | 公钥 | 已上传到 `keyserver.ubuntu.com` |
-| 本机私钥文件 | `C:/Users/LeiDell-U410/.gradle/keys/panda-utils-signing/secret.asc` |
+| 本机私钥文件 | `D:/Android/ASData/.gradle/keys/panda-utils-signing/secret.asc` |
 
 > **重要**：请妥善备份 `secret.asc` 和 `signing.password`。后续版本必须使用同一把密钥签名；私钥丢失后将无法继续使用该密钥发布新版本。**不要**把 `secret.asc`、口令或 Central Token 提交到 Git。
 
 ### 3.2 凭据来源说明
 
-Central Portal User Token 由 Central 账号生成，格式为 `用户名:密码`。发布接口使用该值的 Base64 编码作为 `Authorization: Bearer <base64>`。`settings.xml` 中的 `<server>` 配置只对 Maven 生效，Gradle 发布脚本读取的是 `~/.gradle/gradle.properties` 中的 `mavenCentralUsername` / `mavenCentralPassword`。
+Central Portal User Token 由 Central 账号生成，格式为 `用户名:密码`。发布接口使用该值的 Base64 编码作为 `Authorization: Bearer <base64>`。`settings.xml` 中的 `<server>` 配置只对 Maven 生效，Gradle 发布脚本读取的是 Gradle 用户目录下 `gradle.properties` 中的 `mavenCentralUsername` / `mavenCentralPassword`。命令行执行前可设置环境变量 `GRADLE_USER_HOME`（例如 `D:\Android\ASData\.gradle`）与 Android Studio 使用的 Gradle 用户目录保持一致。
 
 ---
 
@@ -192,6 +192,6 @@ bundle 中每个产物都应包含 `.asc` 签名文件；同目录下还会生�
 
 1. **每次发布使用新版本号**：修改根目录 `gradle.properties` 中的 `panda.version`，例如 `1.0.0-alpha02`、`1.0.0-beta01`、`1.0.0`。已发布的版本号不能重复使用。
 2. **发布前运行测试**：至少执行 `./gradlew :app:pandaLibrary:testDebugUnitTest :app:testDebugUnitTest`。
-3. **确认签名公钥可获取**：如果更换签名密钥，需将新公钥上传到 `keyserver.ubuntu.com`，并同步更新 `~/.gradle/gradle.properties` 中的 `signing.keyId` / `signing.password` / `signing.secretKeyFile`。
+3. **确认签名公钥可获取**：如果更换签名密钥，需将新公钥上传到 `keyserver.ubuntu.com`，并同步更新 Gradle 用户目录下 `gradle.properties` 中的 `signing.keyId` / `signing.password` / `signing.secretKeyFile`。
 4. **凭据泄露处理**：如果 Central User Token 或私钥口令泄露，请立即在 Central Portal 撤销并重新生成 Token；私钥泄露时应生成新密钥并改用新密钥发布后续版本。
-5. **不要提交敏感文件**：`~/.gradle/gradle.properties`、`secret.asc`、`build/maven-central-*` 均不应加入 Git 仓库。
+5. **不要提交敏感文件**：Gradle 用户目录下的 `gradle.properties`、`secret.asc`、`build/maven-central-*` 均不应加入 Git 仓库。
