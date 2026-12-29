@@ -15,7 +15,7 @@
 | 核心库 | `io.github.yundatafw:panda-library:1.0.0-alpha01` | `:app:pandaLibrary` |
 | 音乐播放 | `io.github.yundatafw:music-player:1.0.0-alpha01` | `:app:PandaLibrary-MusicPlayer` |
 
-`PandaLibrary-Watch` 暂不发布到 Maven Central，也不参与 `stageMavenCentralBundle` / `uploadToMavenCentral` 流程。
+`PandaLibrary-Watch` 暂不发布到 Maven Central，也不参与 `stageMavenCentralBundle` / `uploadToMavenCentral` 流程。原因是该模块开发尚未完成，且当前源码存在编译错误（回调接口签名不一致、`ImageView.setGravity` 调用不存在、缺少 `AnimRes` 导入等问题），待修复并完成验证后再纳入发布。
 
 ### 1.1 使用方依赖
 
