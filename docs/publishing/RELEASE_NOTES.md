@@ -61,6 +61,14 @@ dependencies {
 - Maven Central groupId：`io.github.yundatafw`
 - 发布模块：`panda-library`、`music-player`（`PandaLibrary-Watch` 开发未完成，暂不发布）
 - Deployment ID：`15ecb166-2fa9-49b0-857a-ae7eb429eddf`
+- GitHub Release：<https://github.com/YUNDATAFw/PandaUtilsApp/releases/tag/v1.0.0-alpha02>
+
+GitHub Release 附件 AAR 从 Maven Central 正式仓库下载（SHA-1 与 Maven Central 一致）：
+
+| Module | Asset | Size | SHA-256 |
+|--------|-------|------|---------|
+| panda-library | `panda-library-1.0.0-alpha02.aar` | 1,274,134 bytes | `81a1cc2cbe6a67e4a36b7478af396edef73407737aed12f1ebf089f10c31cbb5` |
+| music-player | `music-player-1.0.0-alpha02.aar` | 40,109 bytes | `2d3e873012bdb40f644a425637114dda66975989ef71bced2f2660adfb759103` |
 
 ### 已知限制
 
