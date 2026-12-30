@@ -13,10 +13,10 @@ PandaUtilsApp 是一个 Android 工具库与集成示例工程，包含核心库
 
 | 模块 | 构建路径 | 说明 | Maven Central |
 |------|----------|------|---------------|
-| pandaLibrary 核心库 | `:app:pandaLibrary` | AppLogger、HttpUtils、BluetoothUtils、PermissionHelper、Registry、Sql、Zip、基础 Utils | 已发布 `panda-library` |
+| pandaLibrary 核心库 | `:app:pandaLibrary` | AppLogger、HttpUtils、BluetoothUtils、PermissionHelper、Crypto 加密工具、Registry、Sql、Zip、基础 Utils | 已发布 `panda-library` |
 | MusicPlayer | `:app:PandaLibrary-MusicPlayer` | 基于 Media3 ExoPlayer 的音乐播放、歌词、播放列表、MediaSession | 已发布 `music-player` |
 | Watch | `:app:PandaLibrary-Watch` | 手表端 Fragment 对话框、层级与队列管理 | **未发布（开发未完成）** |
-| 示例 App | `:app` | 侧边栏导航测试台：Bluetooth 调试测试、权限测试页面等 | 不发布 |
+| 示例 App | `:app` | 侧边栏导航测试台：Bluetooth 调试测试、权限测试、加密测试页面等 | 不发布 |
 
 各模块使用文档：
 
@@ -25,6 +25,7 @@ PandaUtilsApp 是一个 Android 工具库与集成示例工程，包含核心库
 - [HttpUtils](docs/http/README.md)
 - [BluetoothUtils](docs/bluetooth/README.md)
 - [PermissionHelper 权限工具](docs/permission/README.md)
+- [Crypto 加密工具](docs/crypto/README.md)
 - [Registry](docs/registry/README.md)
 - [Sql（SimpleSQLite / KeyValueStore）](docs/sql/README.md)
 - [Zip（ZipExtractor）](docs/zip/README.md)
@@ -53,19 +54,19 @@ PandaUtilsApp 是一个 Android 工具库与集成示例工程，包含核心库
 
 ```kotlin
 dependencies {
-    implementation("io.github.yundatafw:panda-library:1.0.0-alpha01")
-    implementation("io.github.yundatafw:music-player:1.0.0-alpha01")
+    implementation("io.github.yundatafw:panda-library:1.0.0-alpha02")
+    implementation("io.github.yundatafw:music-player:1.0.0-alpha02")
 }
 ```
 
 ```groovy
 dependencies {
-    implementation 'io.github.yundatafw:panda-library:1.0.0-alpha01'
-    implementation 'io.github.yundatafw:music-player:1.0.0-alpha01'
+    implementation 'io.github.yundatafw:panda-library:1.0.0-alpha02'
+    implementation 'io.github.yundatafw:music-player:1.0.0-alpha02'
 }
 ```
 
-`1.0.0-alpha01` 为第一个 Alpha 版本，已通过 GPG 签名并发布到 Maven Central。下一个版本 `1.0.0-alpha02` 已包含权限工具，目前尚未上传到 Maven Central；版本发布流程、签名配置和产物说明见 [Maven Central 发布指南](docs/publishing/README.md)。
+当前版本 `1.0.0-alpha02` 已通过 GPG 签名并发布到 Maven Central，新增权限工具与加密工具；`1.0.0-alpha01` 为首个 Alpha 版本。完整变更见 [发布说明](docs/publishing/RELEASE_NOTES.md)，版本发布流程、签名配置和产物说明见 [Maven Central 发布指南](docs/publishing/README.md)。
 
 ### 权限工具（PermissionHelper）
 
@@ -79,6 +80,21 @@ dependencies {
 - 独立 `permission.root` 实验性 Root 可用性检测与 `su` 授权请求，强制 `@ExperimentalRootApi` OptIn，尚未经过真机 Root 验证
 
 详细说明、版本适配矩阵与 Kotlin/Java 示例见 [权限工具文档](docs/permission/README.md)；示例 App 启动后可通过侧边栏进入「权限测试」页面查看演示。
+
+### 加密工具（Crypto）
+
+核心库新增 `cn.panda.utils.library.crypto` 加密工具（不引入第三方加密依赖，minSdk 24）：
+
+- 对称加密：AES-GCM、AES-CBC-HMAC-SHA256（Encrypt-then-MAC，不暴露裸 CBC），自描述信封 `PDCR1.*`
+- 口令加密：PBKDF2-HMAC-SHA256（默认 600_000 次）文本/文件加解密
+- 非对称：RSA-OAEP（短数据）、RSA-PSS / RSA-PKCS1 / ECDSA 签名与验签
+- 摘要与校验：SHA-256 / SHA-512、HMAC-SHA256、文件与输入流
+- 文件/流：AES-GCM 64 KiB 分块流式加解密 `PNDF1` / `PNDF2`（可选加密前 zlib 压缩），原子替换输出文件
+- 密钥：AES / HMAC / RSA / EC 密钥生成，PEM / Base64 / 带前缀密钥串编解码
+- 可选子模块 `crypto.keystore.AndroidKeyStoreHelper`：Android Keystore AES-GCM / EC 签名密钥管理与加解密、签名、验签，支持可选 StrongBox
+- 统一 `CryptoResult` / `CryptoErrorCode` 结构化返回，公共 API 不抛出未捕获的加解密/参数异常
+
+详细算法矩阵、信封/文件格式、安全边界与 Kotlin/Java 示例见 [加密工具文档](docs/crypto/README.md)；示例 App 启动后可通过侧边栏进入「加密测试」页面查看 5 个分页演示。
 
 ---
 

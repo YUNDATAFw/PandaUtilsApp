@@ -72,6 +72,11 @@ private fun MainScreen() {
                 title = "权限测试",
                 subtitle = "运行时权限 / 特殊权限 / AppOps / Root",
                 activityClass = PermissionTestActivity::class.java
+            ),
+            TestPageEntry(
+                title = "加密测试",
+                subtitle = "摘要 / 对称与口令加密 / 非对称 / Keystore",
+                activityClass = CryptoTestActivity::class.java
             )
         )
     }

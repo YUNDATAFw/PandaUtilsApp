@@ -16,6 +16,7 @@
 | 网络 | HttpUtils | [http/README.md](http/README.md) | Kotlin / Java | OkHttp 封装：请求、下载、SSE、WebSocket、LogCat |
 | 蓝牙 | BluetoothUtils | [bluetooth/README.md](bluetooth/README.md) | Kotlin / Java | BLE 双机通信、认证加密、文件传输 |
 | 权限 | PermissionHelper | [permission/README.md](permission/README.md) | Kotlin / Java | 运行时权限查询/申请、特殊权限跳转、AppOps、Manifest 扫描、实验性 Root |
+| 安全 | Crypto（加密工具） | [crypto/README.md](crypto/README.md) | Kotlin / Java | AES-GCM/CBC-HMAC、PBKDF2 口令加密、RSA-OAEP、摘要/HMAC/签名、文件流式、Android Keystore |
 | 存储 | Registry | [registry/README.md](registry/README.md) | Java | 嵌入式键值/关系/TTL 存储引擎 |
 | 存储 | Sql（SimpleSQLite / KeyValueStore） | [sql/README.md](sql/README.md) | Java | 轻量 SQLite 管理与 KV 存储 |
 | 文件 | Zip（ZipExtractor） | [zip/README.md](zip/README.md) | Java | 异步/同步 ZIP 解压与安全防护 |
@@ -24,6 +25,7 @@
 | UI 组件 | Watch | [watch/README.md](watch/README.md) | Java | 手表端 Fragment 对话框组件 |
 | 迁移 | AAR 升级迁移 | [migration/AAR_MIGRATION_GUIDE.md](migration/AAR_MIGRATION_GUIDE.md) | 文档 | 从 v2 升级到 v3.2+ 的迁移指引 |
 | 发布 | Maven Central 发布 | [publishing/README.md](publishing/README.md) | 文档 | 发布坐标、签名配置、Central Portal 发布流程 |
+| 发布 | 版本发布说明 | [publishing/RELEASE_NOTES.md](publishing/RELEASE_NOTES.md) | 文档 | 各版本新增能力、验证结果与已知限制 |
 
 ---
 
@@ -42,6 +44,7 @@ flowchart TB
         Zip["Zip ZIP 解压"]
         Utils["Utils 基础工具"]
         Permission["Permission 权限工具"]
+        Crypto["Crypto 加密工具"]
     end
 
     subgraph Modules["独立 Library 模块"]
@@ -91,6 +94,7 @@ flowchart LR
 | 配置 HTTP 请求日志与脱敏 | [LogCat Kotlin](http/USAGE_LOGCAT.md) / [LogCat Java](http/USAGE_LOGCAT_JAVA.md) |
 | 两台 Android 设备通过 BLE 互发消息/文件 | [BluetoothUtils](bluetooth/README.md) |
 | 查询/申请运行时权限、跳转特殊权限、AppOps、Manifest 扫描 | [PermissionHelper](permission/README.md) |
+| AES 加解密、口令派生加密、RSA-OAEP、摘要/HMAC/签名、文件流式加解密、Android Keystore | [Crypto 加密工具](crypto/README.md) |
 | 保存结构化键值、关系、TTL 配置数据 | [Registry](registry/README.md) |
 | 快速做本地表增删改查或简单 KV 缓存 | [Sql](sql/README.md) |
 | 异步解压 ZIP 并显示进度 | [Zip](zip/README.md) |
@@ -103,6 +107,7 @@ flowchart LR
 | 手表端弹窗/对话框队列 | [Watch](watch/README.md) |
 | 从 AAR v2 升级到 v3.2+ | [AAR 迁移指南](migration/AAR_MIGRATION_GUIDE.md) |
 | 查看或执行 Maven Central 发布 | [Maven Central 发布指南](publishing/README.md) |
+| 查看各版本变更与发布说明 | [发布说明](publishing/RELEASE_NOTES.md) |
 
 ---
 
@@ -120,6 +125,8 @@ docs/
 │   └── BLUETOOTH_PLAN.md              # 蓝牙模块设计与实施记录
 ├── permission/
 │   └── README.md                      # 权限工具、特殊权限、AppOps、Manifest 扫描与实验性 Root
+├── crypto/
+│   └── README.md                      # 加密工具：对称/口令/非对称、摘要/HMAC/签名、文件流式、Keystore
 ├── http/
 │   ├── README.md                      # HTTP 模块总览
 │   ├── USAGE_KT.md                    # Kotlin HTTP 客户端
@@ -169,6 +176,7 @@ docs/
 | HttpUtils | `app/pandaLibrary/src/main/java/cn/panda/utils/library/HttpUtils/` | `:app:pandaLibrary` |
 | BluetoothUtils | `app/pandaLibrary/src/main/java/cn/panda/utils/library/BluetoothUtils/` | `:app:pandaLibrary` |
 | PermissionHelper | `app/pandaLibrary/src/main/java/cn/panda/utils/library/permission/`（Root 在 `permission/root/`） | `:app:pandaLibrary` |
+| Crypto | `app/pandaLibrary/src/main/java/cn/panda/utils/library/crypto/`（Keystore 在 `crypto/keystore/`，内部实现 `crypto/internal/`） | `:app:pandaLibrary` |
 | Registry | `app/pandaLibrary/src/main/java/cn/panda/utils/library/Registry/` | `:app:pandaLibrary` |
 | Sql | `app/pandaLibrary/src/main/java/cn/panda/utils/library/Sql/` | `:app:pandaLibrary` |
 | Zip | `app/pandaLibrary/src/main/java/cn/panda/utils/library/Zip/` | `:app:pandaLibrary` |
@@ -220,7 +228,7 @@ dependencies {
 ## 7. 版本与维护
 
 - 当前 `pandaLibrary` 版本基线：v3.2 及之后的未发版增强。
-- 最近完成的重点：新增 PermissionHelper 权限工具（运行时权限、特殊权限、AppOps、Manifest 扫描、实验性 Root）、BluetoothUtils 双机流程稳定化、AppLogger 分页/索引查询、AAR 迁移指南更新。
+- 最近完成的重点：新增 PermissionHelper 权限工具（运行时权限、特殊权限、AppOps、Manifest 扫描、实验性 Root）、新增 Crypto 加密工具（AES-GCM/CBC-HMAC、PBKDF2 口令加密、RSA-OAEP、摘要/HMAC/签名、文件流式、Android Keystore）、BluetoothUtils 双机流程稳定化、AppLogger 分页/索引查询、AAR 迁移指南更新。
 - 维护文档时请同步检查：
   1. 相对链接是否可打开；
   2. 代码块是否闭合；

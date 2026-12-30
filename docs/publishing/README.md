@@ -2,7 +2,7 @@
 
 本文档说明 `PandaUtilsApp` 中可发布模块的 Maven Central（Central Portal）发布配置、版本发布流程以及依赖坐标。
 
-> 返回 [文档中心](../README.md) · 根目录 [README](../../README.md)
+> 返回 [文档中心](../README.md) · 根目录 [README](../../README.md) · 版本变更见 [发布说明](RELEASE_NOTES.md)
 
 ---
 
@@ -12,8 +12,8 @@
 
 | 模块 | Maven 坐标 | 构建路径 |
 |------|------------|----------|
-| 核心库 | `io.github.yundatafw:panda-library:1.0.0-alpha01` | `:app:pandaLibrary` |
-| 音乐播放 | `io.github.yundatafw:music-player:1.0.0-alpha01` | `:app:PandaLibrary-MusicPlayer` |
+| 核心库 | `io.github.yundatafw:panda-library:1.0.0-alpha02` | `:app:pandaLibrary` |
+| 音乐播放 | `io.github.yundatafw:music-player:1.0.0-alpha02` | `:app:PandaLibrary-MusicPlayer` |
 
 `PandaLibrary-Watch` 暂不发布到 Maven Central，也不参与 `stageMavenCentralBundle` / `uploadToMavenCentral` 流程。原因是该模块开发尚未完成，且当前源码存在编译错误（回调接口签名不一致、`ImageView.setGravity` 调用不存在、缺少 `AnimRes` 导入等问题），待修复并完成验证后再纳入发布。
 
@@ -23,15 +23,15 @@
 
 ```kotlin
 dependencies {
-    implementation("io.github.yundatafw:panda-library:1.0.0-alpha01")
-    implementation("io.github.yundatafw:music-player:1.0.0-alpha01")
+    implementation("io.github.yundatafw:panda-library:1.0.0-alpha02")
+    implementation("io.github.yundatafw:music-player:1.0.0-alpha02")
 }
 ```
 
 ```groovy
 dependencies {
-    implementation 'io.github.yundatafw:panda-library:1.0.0-alpha01'
-    implementation 'io.github.yundatafw:music-player:1.0.0-alpha01'
+    implementation 'io.github.yundatafw:panda-library:1.0.0-alpha02'
+    implementation 'io.github.yundatafw:music-player:1.0.0-alpha02'
 }
 ```
 
@@ -174,23 +174,29 @@ bundle 中每个产物都应包含 `.asc` 签名文件；同目录下还会生�
 
 ---
 
-## 5. 首个 Alpha 发布记录
+## 5. 发布记录
 
 | 项目 | 值 |
 |------|----|
-| 版本 | `1.0.0-alpha01` |
+| 版本 | `1.0.0-alpha02` |
 | 命名空间 / groupId | `io.github.yundatafw` |
 | 发布模块 | `panda-library`、`music-player` |
 | 协议 | Apache License 2.0 |
-| Deployment ID | `4c3d5149-a592-427c-926c-508f79134204` |
+| Deployment ID | `15ecb166-2fa9-49b0-857a-ae7eb429eddf` |
 | 发布模式 | `USER_MANAGED` |
-| 发布状态 | `PUBLISHED`，Maven Central 正式仓库已验证可下载 |
+| 发布状态 | `PUBLISHED`，已提交 Central Portal 正式发布（2026-12-30），变更见 [发布说明](RELEASE_NOTES.md) |
+
+历史版本：
+
+| 版本 | Deployment ID | 发布状态 |
+|------|---------------|----------|
+| `1.0.0-alpha01` | `4c3d5149-a592-427c-926c-508f79134204` | `PUBLISHED`，Maven Central 正式仓库已验证可下载 |
 
 ---
 
 ## 6. 后续版本发布注意事项
 
-1. **每次发布使用新版本号**：修改根目录 `gradle.properties` 中的 `panda.version`，例如 `1.0.0-alpha02`、`1.0.0-beta01`、`1.0.0`。已发布的版本号不能重复使用。当前 `gradle.properties` 已预设为 `1.0.0-alpha02`（包含权限工具，尚未上传/发布；正式上传前请再次确认）。
+1. **每次发布使用新版本号**：修改根目录 `gradle.properties` 中的 `panda.version`，例如 `1.0.0-alpha03`、`1.0.0-beta01`、`1.0.0`。已发布的版本号不能重复使用。当前 `gradle.properties` 中的 `1.0.0-alpha02` 已发布；下一次发布前请提升版本号并同步更新根 README 中的依赖坐标与 [发布说明](RELEASE_NOTES.md)。
 2. **发布前运行测试**：至少执行 `./gradlew :app:pandaLibrary:testDebugUnitTest :app:testDebugUnitTest`。
 3. **确认签名公钥可获取**：如果更换签名密钥，需将新公钥上传到 `keyserver.ubuntu.com`，并同步更新 Gradle 用户目录下 `gradle.properties` 中的 `signing.keyId` / `signing.password` / `signing.secretKeyFile`。
 4. **凭据泄露处理**：如果 Central User Token 或私钥口令泄露，请立即在 Central Portal 撤销并重新生成 Token；私钥泄露时应生成新密钥并改用新密钥发布后续版本。
