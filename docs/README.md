@@ -21,6 +21,7 @@
 | 存储 | Sql（SimpleSQLite / KeyValueStore） | [sql/README.md](sql/README.md) | Java | 轻量 SQLite 管理与 KV 存储 |
 | 文件 | Zip（ZipExtractor） | [zip/README.md](zip/README.md) | Java | 异步/同步 ZIP 解压与安全防护 |
 | 基础工具 | Utils（Base64/ByteArray/String/Url/File/DeviceInfo/Crash） | [utils/README.md](utils/README.md) | Kotlin / Java | 常用基础工具集合 |
+| Root / 设备管理 | PandaLibrary-RootAdmin | [rootadmin/README.md](rootadmin/README.md) | Kotlin / Java | Root 完整版（Shell/文件/应用/系统/hosts/进程）+ 设备管理员与 Device Owner 完整版 |
 | 多媒体 | MusicPlayer | [musicplayer/README.md](musicplayer/README.md) | Java | 基于 Media3 ExoPlayer 的音乐播放模块 |
 | UI 组件 | Watch | [watch/README.md](watch/README.md) | Java | 手表端 Fragment 对话框组件 |
 | 迁移 | AAR 升级迁移 | [migration/AAR_MIGRATION_GUIDE.md](migration/AAR_MIGRATION_GUIDE.md) | 文档 | 从 v2 升级到 v3.2+ 的迁移指引 |
@@ -50,6 +51,7 @@ flowchart TB
     subgraph Modules["独立 Library 模块"]
         Music["PandaLibrary-MusicPlayer"]
         Watch["PandaLibrary-Watch"]
+        RootAdmin["PandaLibrary-RootAdmin"]
     end
 
     Library --> Core
@@ -103,6 +105,8 @@ flowchart LR
 | 获取设备型号/系统/电池/网络/存储信息 | [DeviceInfoUtils](utils/DeviceInfoUtils.md) |
 | 捕获全局未处理异常并写入崩溃日志 | [CrashHandler](utils/CrashHandler.md) |
 | 构建带多域名的 URL | [UrlBuilder](utils/UrlBuilder.md) |
+| Root 检测/授权、持久化 Shell、Root 文件/应用/系统/hosts/进程管理 | [PandaLibrary-RootAdmin](rootadmin/README.md) |
+| 设备管理员（Device Admin）与 Device Owner / Profile Owner 策略 | [PandaLibrary-RootAdmin](rootadmin/README.md) |
 | 音乐播放、歌词同步、播放列表 | [MusicPlayer](musicplayer/README.md) |
 | 手表端弹窗/对话框队列 | [Watch](watch/README.md) |
 | 从 AAR v2 升级到 v3.2+ | [AAR 迁移指南](migration/AAR_MIGRATION_GUIDE.md) |
@@ -158,6 +162,8 @@ docs/
 │   └── CrashHandler.md                # 崩溃处理
 ├── musicplayer/
 │   └── README.md                      # 音乐播放模块
+├── rootadmin/
+│   └── README.md                      # Root 完整版与设备管理员 / Device Owner 工具模块
 ├── watch/
 │   └── README.md                      # 手表端对话框组件
 ├── migration/
@@ -182,6 +188,7 @@ docs/
 | Zip | `app/pandaLibrary/src/main/java/cn/panda/utils/library/Zip/` | `:app:pandaLibrary` |
 | Utils | `app/pandaLibrary/src/main/java/cn/panda/utils/library/*.java`、`*.kt` | `:app:pandaLibrary` |
 | MusicPlayer | `app/PandaLibrary-MusicPlayer/src/main/java/cn/panda/utils/library/MusicPlayer/` | `:app:PandaLibrary-MusicPlayer` |
+| RootAdmin | `app/PandaLibrary-RootAdmin/src/main/java/cn/panda/utils/library/rootadmin/`（`root/`、`admin/`、`core/`） | `:app:PandaLibrary-RootAdmin` |
 | Watch | `app/PandaLibrary-Watch/src/main/java/cn/panda/utils/library/watch/watch/` | `:app:PandaLibrary-Watch` |
 
 ---
@@ -196,6 +203,7 @@ docs/
 include(":app")
 include(":app:pandaLibrary")
 include(":app:PandaLibrary-MusicPlayer")
+include(":app:PandaLibrary-RootAdmin")
 include(":app:PandaLibrary-Watch")
 ```
 
@@ -206,6 +214,7 @@ dependencies {
     implementation(project(":app:pandaLibrary"))
     // 可选：
     // implementation(project(":app:PandaLibrary-MusicPlayer"))
+    // implementation(project(":app:PandaLibrary-RootAdmin"))
     // implementation(project(":app:PandaLibrary-Watch"))
 }
 ```
@@ -228,7 +237,7 @@ dependencies {
 ## 7. 版本与维护
 
 - 当前 `pandaLibrary` 版本基线：v3.2 及之后的未发版增强。
-- 最近完成的重点：新增 PermissionHelper 权限工具（运行时权限、特殊权限、AppOps、Manifest 扫描、实验性 Root）、新增 Crypto 加密工具（AES-GCM/CBC-HMAC、PBKDF2 口令加密、RSA-OAEP、摘要/HMAC/签名、文件流式、Android Keystore）、BluetoothUtils 双机流程稳定化、AppLogger 分页/索引查询、AAR 迁移指南更新。
+- 最近完成的重点：新增独立模块 PandaLibrary-RootAdmin（Root 完整版与设备管理员 / Device Owner 完整版，零第三方运行时依赖）、新增 PermissionHelper 权限工具（运行时权限、特殊权限、AppOps、Manifest 扫描、实验性 Root）、新增 Crypto 加密工具（AES-GCM/CBC-HMAC、PBKDF2 口令加密、RSA-OAEP、摘要/HMAC/签名、文件流式、Android Keystore）、BluetoothUtils 双机流程稳定化、AppLogger 分页/索引查询、AAR 迁移指南更新。
 - 维护文档时请同步检查：
   1. 相对链接是否可打开；
   2. 代码块是否闭合；

@@ -33,4 +33,5 @@ rootProject.name = "PandaUtilsApp"
 include(":app")
 include(":app:pandaLibrary")
 include(":app:PandaLibrary-MusicPlayer")
+include(":app:PandaLibrary-RootAdmin")
 include(":app:PandaLibrary-Watch")
