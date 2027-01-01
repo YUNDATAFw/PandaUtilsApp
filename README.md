@@ -17,7 +17,7 @@ PandaUtilsApp 是一个 Android 工具库与集成示例工程，包含核心库
 | RootAdmin | `:app:PandaLibrary-RootAdmin` | Root 完整版（持久化 Shell、文件、应用、系统、hosts、进程）+ 设备管理员（Device Admin / Device Owner / Profile Owner）完整版，零第三方运行时依赖 | 已配置 `root-admin` 发布（尚未实际上传） |
 | MusicPlayer | `:app:PandaLibrary-MusicPlayer` | 基于 Media3 ExoPlayer 的音乐播放、歌词、播放列表、MediaSession | 已发布 `music-player` |
 | Watch | `:app:PandaLibrary-Watch` | 手表端 Fragment 对话框、层级与队列管理 | **未发布（开发未完成）** |
-| 示例 App | `:app` | 侧边栏导航测试台：Bluetooth 调试测试、权限测试、加密测试、Root / 设备管理员测试页面等 | 不发布 |
+| 示例 App | `:app` | 侧边栏分类测试台：HTTP/网络、AppLogger 日志、Registry、Sql、Zip、基础工具，以及 Bluetooth 调试、权限、加密、Root / 设备管理员等交互页面 | 不发布 |
 
 各模块使用文档：
 
