@@ -50,9 +50,73 @@ class MainActivity : ComponentActivity() {
 }
 
 private data class TestPageEntry(
+    val category: String,
     val title: String,
     val subtitle: String,
     val activityClass: Class<out Activity>
+)
+
+private val testPages = listOf(
+    TestPageEntry(
+        category = "网络",
+        title = "HTTP / 网络测试",
+        subtitle = "OkHttp 请求 / 下载 / SSE / WebSocket / 超时取消 / 本地回环服务",
+        activityClass = HttpTestActivity::class.java
+    ),
+    TestPageEntry(
+        category = "日志",
+        title = "AppLogger 日志测试",
+        subtitle = "日志级别 / 文件轮转 / 导出 / 清理 / 全局配置",
+        activityClass = AppLoggerTestActivity::class.java
+    ),
+    TestPageEntry(
+        category = "存储",
+        title = "Registry 注册表测试",
+        subtitle = "增删改查 / 事务 / TTL / 关系 / Schema / 导入导出",
+        activityClass = RegistryTestActivity::class.java
+    ),
+    TestPageEntry(
+        category = "存储",
+        title = "SQL 数据库测试",
+        subtitle = "建表 / 增删改查 / 事务 / 批量 / 查询与游标",
+        activityClass = SqlTestActivity::class.java
+    ),
+    TestPageEntry(
+        category = "存储",
+        title = "ZIP 压缩测试",
+        subtitle = "压缩 / 解压 / 加密 / 分卷 / 进度与取消",
+        activityClass = ZipTestActivity::class.java
+    ),
+    TestPageEntry(
+        category = "工具",
+        title = "通用工具测试",
+        subtitle = "设备 / 时间 / 字符串 / 文件 / 剪贴板 / 通知等工具",
+        activityClass = UtilsTestActivity::class.java
+    ),
+    TestPageEntry(
+        category = "原有页面",
+        title = "Bluetooth 调试测试",
+        subtitle = "单机自检 / 双机握手与消息互发 / BLE 扫描过滤",
+        activityClass = BtSelfTestActivity::class.java
+    ),
+    TestPageEntry(
+        category = "原有页面",
+        title = "权限测试",
+        subtitle = "运行时权限 / 特殊权限 / 自定义 AppOps / 设备管理员 / Root",
+        activityClass = PermissionTestActivity::class.java
+    ),
+    TestPageEntry(
+        category = "原有页面",
+        title = "加密测试",
+        subtitle = "摘要 / 对称与口令 / 非对称 / Keystore / KDF 与编码",
+        activityClass = CryptoTestActivity::class.java
+    ),
+    TestPageEntry(
+        category = "原有页面",
+        title = "Root / 设备管理员测试",
+        subtitle = "Root 检测与 Shell / 文件 / 应用 / 系统 / Device Admin / Device Owner",
+        activityClass = RootAdminTestActivity::class.java
+    )
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -61,30 +125,8 @@ private fun MainScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
-    val pages = remember {
-        listOf(
-            TestPageEntry(
-                title = "Bluetooth 调试测试",
-                subtitle = "单机自检 / 双机握手与消息互发",
-                activityClass = BtSelfTestActivity::class.java
-            ),
-            TestPageEntry(
-                title = "权限测试",
-                subtitle = "运行时权限 / 特殊权限 / AppOps / Root",
-                activityClass = PermissionTestActivity::class.java
-            ),
-            TestPageEntry(
-                title = "加密测试",
-                subtitle = "摘要 / 对称与口令加密 / 非对称 / Keystore",
-                activityClass = CryptoTestActivity::class.java
-            ),
-            TestPageEntry(
-                title = "Root / 设备管理员测试",
-                subtitle = "Root 检测与 Shell / 文件 / 应用 / 系统 / Device Admin / Device Owner",
-                activityClass = RootAdminTestActivity::class.java
-            )
-        )
-    }
+    val pages = remember { testPages }
+    val grouped = remember { pages.groupBy { it.category } }
 
     fun openPage(page: TestPageEntry) {
         scope.launch { drawerState.close() }
@@ -98,28 +140,42 @@ private fun MainScreen() {
                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp)) {
                     Text("PandaUtils 测试台", style = MaterialTheme.typography.titleLarge)
                     Text(
-                        "侧边导航（可扩展任意数量页面）",
+                        "按模块分类的交互式测试页面",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                HorizontalDivider()
-                pages.forEach { page ->
-                    NavigationDrawerItem(
-                        label = {
-                            Column {
-                                Text(page.title)
-                                Text(
-                                    page.subtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        },
-                        selected = false,
-                        onClick = { openPage(page) },
-                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
-                    )
+                LazyColumn {
+                    grouped.forEach { (category, categoryPages) ->
+                        item(key = "header-$category") {
+                            Text(
+                                category,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 28.dp, vertical = 6.dp)
+                            )
+                        }
+                        items(categoryPages, key = { it.activityClass.name }) { page ->
+                            NavigationDrawerItem(
+                                label = {
+                                    Column {
+                                        Text(page.title)
+                                        Text(
+                                            page.subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                },
+                                selected = false,
+                                onClick = { openPage(page) },
+                                modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                            )
+                        }
+                        if (category != grouped.keys.last()) {
+                            item(key = "divider-$category") { HorizontalDivider() }
+                        }
+                    }
                 }
             }
         }
@@ -143,19 +199,29 @@ private fun MainScreen() {
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                items(pages) { page ->
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { openPage(page) }
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text(page.title, style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                page.subtitle,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                grouped.forEach { (category, categoryPages) ->
+                    item(key = "section-$category") {
+                        Text(
+                            category,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+                    items(categoryPages, key = { it.activityClass.name }) { page ->
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { openPage(page) }
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Text(page.title, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    page.subtitle,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }

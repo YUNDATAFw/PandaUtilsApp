@@ -23,6 +23,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
@@ -38,6 +39,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -102,6 +104,18 @@ private fun PermissionTestScreen(
     var jumpResult by remember { mutableStateOf<SettingsJumpResult?>(null) }
     var scanResult by remember { mutableStateOf<ManifestScanResult?>(null) }
     var appOpResults by remember { mutableStateOf<Map<String, AppOpResult>>(emptyMap()) }
+    var customPermission by remember { mutableStateOf("android.permission.CAMERA") }
+    var customPermissionStatus by remember { mutableStateOf<PermissionStatus?>(null) }
+    var rawOpString by remember { mutableStateOf("android:camera") }
+    var rawOpMinApi by remember { mutableStateOf("1") }
+    var customOpId by remember { mutableStateOf("custom_camera") }
+    var customOpString by remember { mutableStateOf("android:camera") }
+    var customOpMinApi by remember { mutableStateOf("1") }
+    var targetPackage by remember { mutableStateOf(context.packageName) }
+    var targetUid by remember { mutableStateOf(android.os.Process.myUid().toString()) }
+    var rawOpResult by remember { mutableStateOf<AppOpResult?>(null) }
+    var customOpResult by remember { mutableStateOf<AppOpResult?>(null) }
+    var packageOpResult by remember { mutableStateOf<AppOpResult?>(null) }
     var rootBusy by remember { mutableStateOf(false) }
     var rootCheckResult by remember { mutableStateOf<RootCheckResult?>(null) }
     var rootGrantResult by remember { mutableStateOf<RootGrantResult?>(null) }
@@ -190,15 +204,41 @@ private fun PermissionTestScreen(
                 HorizontalDivider()
 
                 when (tab) {
-                    0 -> RuntimePermissionsSection(
-                        presets = presets,
-                        presetStatuses = presetStatuses,
-                        requestResult = requestResult,
-                        onRequest = { name, permissions -> requestPermissions(permissions, name) },
-                        onRequestAll = {
-                            requestPermissions(presets.flatMap { it.permissions }, "全部预设")
-                        }
-                    )
+                    0 -> {
+                        RuntimePermissionsSection(
+                            presets = presets,
+                            presetStatuses = presetStatuses,
+                            requestResult = requestResult,
+                            onRequest = { name, permissions -> requestPermissions(permissions, name) },
+                            onRequestAll = {
+                                requestPermissions(presets.flatMap { it.permissions }, "全部预设")
+                            }
+                        )
+                        CustomPermissionCard(
+                            permission = customPermission,
+                            onPermissionChange = { customPermission = it },
+                            status = customPermissionStatus,
+                            onCheck = {
+                                val perm = customPermission.trim()
+                                if (perm.isEmpty()) {
+                                    statusLine = "请输入完整权限名（如 android.permission.CAMERA）"
+                                } else {
+                                    customPermissionStatus = PermissionHelper.status(context, perm)
+                                    statusLine = "自定义权限状态：${statusLabel(customPermissionStatus!!)} · 可直接申请=${
+                                        PermissionHelper.isDirectlyRequestable(context, perm)
+                                    }"
+                                }
+                            },
+                            onRequest = {
+                                val perm = customPermission.trim()
+                                if (perm.isEmpty()) {
+                                    statusLine = "请输入完整权限名（如 android.permission.CAMERA）"
+                                } else {
+                                    requestPermissions(listOf(perm), "自定义权限")
+                                }
+                            }
+                        )
+                    }
                     1 -> SpecialAccessSection(
                         statuses = specialStatuses,
                         jumpResult = jumpResult,
@@ -208,43 +248,123 @@ private fun PermissionTestScreen(
                                 SpecialAccessHelper.openSettings(context, access)
                             }
                         },
+                        onOpenActivate = {
+                            openSettings("设备管理员激活页") {
+                                DeviceAdminHelper.openActivate(
+                                    context,
+                                    deviceAdminComponent,
+                                    "PandaUtils 权限测试：激活设备管理员以演示 Device Admin 能力"
+                                )
+                            }
+                        },
                         onOpenSecuritySettings = {
                             openSettings("安全设置（设备管理员）") {
                                 DeviceAdminHelper.openSettings(context)
                             }
                         }
                     )
-                    2 -> ScanAndAppOpsSection(
-                        scanResult = scanResult,
-                        onScan = {
-                            scope.launch {
-                                val result = withContext(Dispatchers.IO) {
-                                    ManifestPermissionScanner.scan(context.applicationContext)
-                                }
-                                scanResult = result
-                                statusLine = if (result.isSuccess) {
-                                    "Manifest 扫描完成：${result.permissions.size} 项"
-                                } else {
-                                    "Manifest 扫描失败：${result.error}"
-                                }
-                            }
-                        },
-                        appOpResults = appOpResults,
-                        onQueryAppOps = {
-                            scope.launch {
-                                val results = withContext(Dispatchers.IO) {
-                                    commonAppOps().associate { op ->
-                                        op.id to AppOpsHelper.check(context.applicationContext, op)
+                    2 -> {
+                        ScanAndAppOpsSection(
+                            scanResult = scanResult,
+                            onScan = {
+                                scope.launch {
+                                    val result = withContext(Dispatchers.IO) {
+                                        ManifestPermissionScanner.scan(context.applicationContext)
+                                    }
+                                    scanResult = result
+                                    statusLine = if (result.isSuccess) {
+                                        "Manifest 扫描完成：${result.permissions.size} 项"
+                                    } else {
+                                        "Manifest 扫描失败：${result.error}"
                                     }
                                 }
-                                appOpResults = results
-                                statusLine = "AppOps 查询完成：${results.size} 项"
+                            },
+                            appOpResults = appOpResults,
+                            onQueryAppOps = {
+                                scope.launch {
+                                    val results = withContext(Dispatchers.IO) {
+                                        commonAppOps().associate { op ->
+                                            op.id to AppOpsHelper.check(context.applicationContext, op)
+                                        }
+                                    }
+                                    appOpResults = results
+                                    statusLine = "AppOps 查询完成：${results.size} 项"
+                                }
+                            },
+                            onOpenAppDetails = {
+                                openSettings("应用详情") { AppOpsHelper.openSettings(context) }
                             }
-                        },
-                        onOpenAppDetails = {
-                            openSettings("应用详情") { AppOpsHelper.openSettings(context) }
-                        }
-                    )
+                        )
+                        CustomAppOpsCard(
+                            rawOpString = rawOpString,
+                            onRawOpChange = { rawOpString = it },
+                            rawMinApi = rawOpMinApi,
+                            onRawMinApiChange = { rawOpMinApi = it },
+                            rawOpResult = rawOpResult,
+                            customOpId = customOpId,
+                            onCustomOpIdChange = { customOpId = it },
+                            customOpString = customOpString,
+                            onCustomOpStringChange = { customOpString = it },
+                            customOpMinApi = customOpMinApi,
+                            onCustomOpMinApiChange = { customOpMinApi = it },
+                            customOpResult = customOpResult,
+                            targetPackage = targetPackage,
+                            onTargetPackageChange = { targetPackage = it },
+                            targetUid = targetUid,
+                            onTargetUidChange = { targetUid = it },
+                            packageOpResult = packageOpResult,
+                            onCheckRaw = {
+                                val opString = rawOpString.trim()
+                                val minApi = rawOpMinApi.trim().toIntOrNull() ?: 1
+                                if (opString.isEmpty()) {
+                                    statusLine = "请输入原始 AppOps 字符串"
+                                } else {
+                                    scope.launch {
+                                        rawOpResult = withContext(Dispatchers.IO) {
+                                            AppOpsHelper.checkRaw(context.applicationContext, opString, minApi)
+                                        }
+                                        statusLine = "checkRaw 查询完成：${rawOpResult?.mode}"
+                                    }
+                                }
+                            },
+                            onCheckCustom = {
+                                val opString = customOpString.trim()
+                                val minApi = customOpMinApi.trim().toIntOrNull() ?: 1
+                                val id = customOpId.trim().ifEmpty { opString }
+                                if (opString.isEmpty()) {
+                                    statusLine = "请输入 AppOp opString"
+                                } else {
+                                    scope.launch {
+                                        val op = AppOps.custom(id, opString, minApi)
+                                        customOpResult = withContext(Dispatchers.IO) {
+                                            AppOpsHelper.check(context.applicationContext, op)
+                                        }
+                                        statusLine = "自定义 AppOp 查询完成：${customOpResult?.mode}"
+                                    }
+                                }
+                            },
+                            onCheckForPackage = {
+                                val opString = customOpString.trim()
+                                val minApi = customOpMinApi.trim().toIntOrNull() ?: 1
+                                val id = customOpId.trim().ifEmpty { opString.ifEmpty { "custom_op" } }
+                                val pkg = targetPackage.trim().ifEmpty { context.packageName }
+                                val uid = targetUid.trim().toIntOrNull()
+                                if (uid == null) {
+                                    statusLine = "uid 必须是整数"
+                                } else {
+                                    scope.launch {
+                                        val op = AppOps.custom(id, opString.ifEmpty { "android:camera" }, minApi)
+                                        packageOpResult = withContext(Dispatchers.IO) {
+                                            AppOpsHelper.checkForPackage(
+                                                context.applicationContext, op, pkg, uid
+                                            )
+                                        }
+                                        statusLine = "checkForPackage 查询完成：${packageOpResult?.mode}"
+                                    }
+                                }
+                            }
+                        )
+                    }
                     else -> RootSection(
                         busy = rootBusy,
                         checkResult = rootCheckResult,
@@ -357,11 +477,45 @@ private fun RuntimePermissionsSection(
 }
 
 @Composable
+private fun CustomPermissionCard(
+    permission: String,
+    onPermissionChange: (String) -> Unit,
+    status: PermissionStatus?,
+    onCheck: () -> Unit,
+    onRequest: () -> Unit
+) {
+    ResultCard(title = "自定义权限名查询 / 申请") {
+        OutlinedTextField(
+            value = permission,
+            onValueChange = onPermissionChange,
+            label = { Text("完整权限名（android.permission.xxx）") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            textStyle = TextStyle(fontFamily = FontFamily.Monospace)
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onCheck) { Text("查询状态") }
+            Button(onClick = onRequest) { Text("申请该权限") }
+        }
+        Text(
+            "当前状态：${status?.let { statusLabel(it) } ?: "未查询"}",
+            style = MaterialTheme.typography.bodySmall
+        )
+        Text(
+            "说明：仅 Manifest 已声明的运行时权限会拉起系统弹窗；未声明权限会返回 NOT_DECLARED，普通/签名/系统权限会返回 NOT_RUNTIME_PERMISSION。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
 private fun SpecialAccessSection(
     statuses: Map<SpecialAccess, SpecialAccessStatus>,
     jumpResult: SettingsJumpResult?,
     deviceAdminActive: Boolean,
     onJump: (SpecialAccess) -> Unit,
+    onOpenActivate: () -> Unit,
     onOpenSecuritySettings: () -> Unit
 ) {
     Text(
@@ -388,8 +542,13 @@ private fun SpecialAccessSection(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Button(onClick = onOpenSecuritySettings) {
-                Text("打开系统安全设置（设备管理员相关）")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onOpenActivate) {
+                    Text("打开设备管理员激活页")
+                }
+                OutlinedButton(onClick = onOpenSecuritySettings) {
+                    Text("打开系统安全设置")
+                }
             }
         }
     }
@@ -502,6 +661,118 @@ private fun ScanAndAppOpsSection(
             )
         }
     }
+}
+
+@Composable
+private fun CustomAppOpsCard(
+    rawOpString: String,
+    onRawOpChange: (String) -> Unit,
+    rawMinApi: String,
+    onRawMinApiChange: (String) -> Unit,
+    rawOpResult: AppOpResult?,
+    customOpId: String,
+    onCustomOpIdChange: (String) -> Unit,
+    customOpString: String,
+    onCustomOpStringChange: (String) -> Unit,
+    customOpMinApi: String,
+    onCustomOpMinApiChange: (String) -> Unit,
+    customOpResult: AppOpResult?,
+    targetPackage: String,
+    onTargetPackageChange: (String) -> Unit,
+    targetUid: String,
+    onTargetUidChange: (String) -> Unit,
+    packageOpResult: AppOpResult?,
+    onCheckRaw: () -> Unit,
+    onCheckCustom: () -> Unit,
+    onCheckForPackage: () -> Unit
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("自定义 / 原始 AppOps 查询", style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = rawOpString,
+                    onValueChange = onRawOpChange,
+                    label = { Text("原始 opString") },
+                    modifier = Modifier.weight(2f),
+                    singleLine = true,
+                    textStyle = TextStyle(fontFamily = FontFamily.Monospace)
+                )
+                OutlinedTextField(
+                    value = rawMinApi,
+                    onValueChange = onRawMinApiChange,
+                    label = { Text("minApi") },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true
+                )
+            }
+            OutlinedButton(onClick = onCheckRaw) { Text("AppOpsHelper.checkRaw") }
+            AppOpResultLine(rawOpResult)
+            HorizontalDivider()
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = customOpId,
+                    onValueChange = onCustomOpIdChange,
+                    label = { Text("自定 id") },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true
+                )
+                OutlinedTextField(
+                    value = customOpString,
+                    onValueChange = onCustomOpStringChange,
+                    label = { Text("自定义 opString") },
+                    modifier = Modifier.weight(2f),
+                    singleLine = true,
+                    textStyle = TextStyle(fontFamily = FontFamily.Monospace)
+                )
+                OutlinedTextField(
+                    value = customOpMinApi,
+                    onValueChange = onCustomOpMinApiChange,
+                    label = { Text("minApi") },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true
+                )
+            }
+            OutlinedButton(onClick = onCheckCustom) { Text("AppOps.custom + check") }
+            AppOpResultLine(customOpResult)
+            HorizontalDivider()
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = targetPackage,
+                    onValueChange = onTargetPackageChange,
+                    label = { Text("目标包名") },
+                    modifier = Modifier.weight(2f),
+                    singleLine = true,
+                    textStyle = TextStyle(fontFamily = FontFamily.Monospace)
+                )
+                OutlinedTextField(
+                    value = targetUid,
+                    onValueChange = onTargetUidChange,
+                    label = { Text("uid") },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true
+                )
+            }
+            OutlinedButton(onClick = onCheckForPackage) {
+                Text("AppOpsHelper.checkForPackage（使用上方自定义 op）")
+            }
+            AppOpResultLine(packageOpResult)
+        }
+    }
+}
+
+@Composable
+private fun AppOpResultLine(result: AppOpResult?) {
+    if (result == null) return
+    val text = if (result.error != null) {
+        "${result.op.id} (${result.op.opString})：${result.mode}（${result.error}）"
+    } else {
+        "${result.op.id} (${result.op.opString})：${result.mode}"
+    }
+    Text(text, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
 }
 
 @OptIn(ExperimentalRootApi::class)
