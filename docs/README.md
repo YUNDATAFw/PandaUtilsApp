@@ -20,7 +20,7 @@
 | 存储 | Registry | [registry/README.md](registry/README.md) | Java | 嵌入式键值/关系/TTL 存储引擎 |
 | 存储 | Sql（SimpleSQLite / KeyValueStore） | [sql/README.md](sql/README.md) | Java | 轻量 SQLite 管理与 KV 存储 |
 | 文件 | Zip（ZipExtractor） | [zip/README.md](zip/README.md) | Java | 异步/同步 ZIP 解压与安全防护 |
-| 基础工具 | Utils（Base64/ByteArray/String/Url/File/DeviceInfo/Crash） | [utils/README.md](utils/README.md) | Kotlin / Java | 常用基础工具集合 |
+| 基础工具 | Utils（Base64/ByteArray/Hash/String/Url/File/DeviceInfo/Crash） | [utils/README.md](utils/README.md) | Kotlin / Java | 常用基础工具集合 |
 | Root / 设备管理 | PandaLibrary-RootAdmin | [rootadmin/README.md](rootadmin/README.md) | Kotlin / Java | Root 完整版（Shell/文件/应用/系统/hosts/进程）+ 设备管理员与 Device Owner 完整版 |
 | 多媒体 | MusicPlayer | [musicplayer/README.md](musicplayer/README.md) | Java | 基于 Media3 ExoPlayer 的音乐播放模块 |
 | UI 组件 | Watch | [watch/README.md](watch/README.md) | Java | 手表端 Fragment 对话框组件 |

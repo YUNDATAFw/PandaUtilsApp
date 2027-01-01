@@ -13,7 +13,8 @@
 flowchart TB
     subgraph Encode["编码与字节"]
         Base64["Base64Utils<br/>字符串/Bitmap/文件 Base64"]
-        Bytes["ByteArrayUtils<br/>基础类型/Hex/哈希/字节操作"]
+        Bytes["ByteArrayUtils<br/>基础类型/Hex/字节操作"]
+        Hash["HashUtils<br/>字符串/文件/流哈希与校验"]
     end
 
     subgraph Text["文本与 URL"]
@@ -28,6 +29,8 @@ flowchart TB
     end
 
     Base64 --> Bytes
+    Bytes --> Hash
+    StringTool --> Hash
     StringTool --> UrlTool
     FileTool --> DeviceTool
     FileTool --> CrashTool
@@ -37,6 +40,7 @@ flowchart TB
 |--------|------|------|----------|------|
 | `Base64Utils` | `Base64Utils.kt` | Kotlin `object` | 字符串、字节、Bitmap、文件与 Base64 互转 | [Base64Utils.md](Base64Utils.md) |
 | `ByteArrayUtils` | `ByteArray.kt` | Kotlin `object` | int/long/short、Hex、Base64、拼接切片、常量时间比较、MD5/SHA-256 | [ByteArrayUtils.md](ByteArrayUtils.md) |
+| `HashUtils` | `HashUtils.kt` | Kotlin `object` | MD5/SHA-1/SHA-2 哈希（字节/字符串/文件/流）与十六进制校验 | [HashUtils.md](HashUtils.md) |
 | `StringUtils` | `StringUtils.kt` | Kotlin `class` + `companion object` | 判空/默认值/空白/比较/校验/格式化/脱敏/编码/转换 | [StringUtils.md](StringUtils.md) |
 | `UrlBuilder` | `UrlBuilder.java` | Java 单例 | 默认域名 + 别名域名 + 路径/参数链式构建 URL | [UrlBuilder.md](UrlBuilder.md) |
 | `FileUtils` | `FileUtils.java` | Java 静态工具 | 目录获取、路径处理、读写、复制、压缩、哈希、搜索、监听 | [FileUtils.md](FileUtils.md) |
