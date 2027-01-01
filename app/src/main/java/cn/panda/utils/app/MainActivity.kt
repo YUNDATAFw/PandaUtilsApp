@@ -90,7 +90,7 @@ private val testPages = listOf(
     TestPageEntry(
         category = "工具",
         title = "通用工具测试",
-        subtitle = "设备 / 时间 / 字符串 / 文件 / 剪贴板 / 通知等工具",
+        subtitle = "Base64 / 哈希 / 字符串 / URL / 文件 / 设备信息 / 崩溃处理",
         activityClass = UtilsTestActivity::class.java
     ),
     TestPageEntry(

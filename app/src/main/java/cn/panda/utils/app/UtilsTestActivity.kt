@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,6 +31,7 @@ import cn.panda.utils.library.ByteArrayUtils
 import cn.panda.utils.library.CrashHandler
 import cn.panda.utils.library.DeviceInfoUtils
 import cn.panda.utils.library.FileUtils
+import cn.panda.utils.library.HashUtils
 import cn.panda.utils.library.StringUtils
 import cn.panda.utils.library.UrlBuilder
 import kotlinx.coroutines.Dispatchers
@@ -36,7 +39,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/** 基础工具交互测试：Base64/ByteArray、String/Url、FileUtils、DeviceInfo、CrashHandler。 */
+/** 基础工具交互测试：Base64/ByteArray、HashUtils、String/Url、FileUtils、DeviceInfo、CrashHandler。 */
 class UtilsTestActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,7 +49,7 @@ class UtilsTestActivity : ComponentActivity() {
     }
 }
 
-private val utilsTabs = listOf("编码/字节", "字符串/URL", "文件工具", "设备信息", "崩溃处理")
+private val utilsTabs = listOf("编码/字节", "哈希计算", "字符串/URL", "文件工具", "设备信息", "崩溃处理")
 
 private data class UtilsCrashRequest(
     val prefix: String,
@@ -99,10 +102,11 @@ private fun UtilsTestScreen() {
         ScrollableContent {
             when (tab) {
                 0 -> EncodingTab(runTask)
-                1 -> TextUrlTab(runTask)
-                2 -> FileUtilsTab(runTask)
-                3 -> DeviceInfoTab(runTask)
-                4 -> CrashHandlerTab(
+                1 -> HashTab(runTask)
+                2 -> TextUrlTab(runTask)
+                3 -> FileUtilsTab(runTask)
+                4 -> DeviceInfoTab(runTask)
+                5 -> CrashHandlerTab(
                     runTask = runTask,
                     logDir = File(context.filesDir, "crash-logs")
                 )
@@ -227,6 +231,161 @@ private fun EncodingTab(runTask: (String, () -> String) -> Unit) {
                         .fold({ "结果：${ByteArrayUtils.bytesToHex(it)}" }, { "已捕获异常：${formatThrowable(it)}" })
                 }
             })
+        }
+    }
+}
+
+@Composable
+private fun HashTab(runTask: (String, () -> String) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var text by remember { mutableStateOf("PandaUtils 哈希测试") }
+    var algorithm by remember { mutableStateOf(HashUtils.Algorithm.SHA256) }
+    var expected by remember { mutableStateOf("") }
+    var selectedFileName by remember { mutableStateOf("") }
+    var selectedFilePath by remember { mutableStateOf("") }
+
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val alg = algorithm
+        val file = File(context.cacheDir, "hash-demo-input.bin")
+        val displayName = uri.lastPathSegment ?: "所选文件"
+        selectedFileName = displayName
+        selectedFilePath = file.absolutePath
+        runTask("文件哈希计算") {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    file.outputStream().use { output -> input.copyTo(output) }
+                } ?: error("无法打开所选文件")
+                val hex = HashUtils.hashHex(file, alg) ?: error("哈希计算失败")
+                buildString {
+                    appendLine("文件=$displayName (${file.length()} B)")
+                    appendLine("算法=${alg.name} (${alg.jcaName})")
+                    appendLine("hex=$hex")
+                    appendLine("verify=${HashUtils.verify(file, hex, alg)}")
+                }
+            }.getOrElse { formatThrowable(it) }
+        }
+    }
+
+    SectionCard("文本哈希") {
+        LabeledField(text, { text = it }, "输入文本", singleLine = false)
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            HashUtils.Algorithm.entries.forEach { item ->
+                SecondaryButton(
+                    text = item.name,
+                    onClick = { algorithm = item },
+                    enabled = algorithm != item
+                )
+            }
+        }
+        ActionRow {
+            ActionButton("计算文本哈希", {
+                val input = text
+                val alg = algorithm
+                runTask("HashUtils 文本哈希") {
+                    val bytes = input.toByteArray(Charsets.UTF_8)
+                    val raw = HashUtils.digest(bytes, alg)
+                    val hex = HashUtils.hashHex(input, alg)
+                    buildString {
+                        appendLine("算法=${alg.name} (${alg.jcaName})")
+                        appendLine("UTF-8 字节数=${bytes.size}")
+                        appendLine("原始摘要=${raw.size} 字节")
+                        appendLine("hex=$hex")
+                        appendLine("verify=${HashUtils.verify(input, hex, alg)}")
+                    }
+                }
+            })
+            SecondaryButton("全部算法结果", {
+                val input = text
+                runTask("HashUtils 全部算法") {
+                    buildString {
+                        HashUtils.Algorithm.entries.forEach { alg ->
+                            appendLine("${alg.name}=${HashUtils.hashHex(input, alg)}")
+                        }
+                    }
+                }
+            })
+        }
+    }
+
+    SectionCard("文件哈希") {
+        Text(
+            "选择任意文件后会复制到 App 缓存目录，再以流式方式计算当前所选算法的哈希。",
+            style = MaterialTheme.typography.bodySmall
+        )
+        ActionButton("选择文件计算哈希", { filePicker.launch("*/*") })
+        if (selectedFileName.isNotBlank()) {
+            Text(
+                "最近文件：$selectedFileName\n$selectedFilePath",
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+    }
+
+    SectionCard("输入流哈希与校验") {
+        Text(
+            "输入流方法返回 null 表示读取失败，且不会关闭调用方传入的流。",
+            style = MaterialTheme.typography.bodySmall
+        )
+        ActionRow {
+            SecondaryButton("输入流哈希演示", {
+                val input = text
+                val alg = algorithm
+                runTask("HashUtils 输入流") {
+                    val stream = input.byteInputStream()
+                    val hex = HashUtils.hashHex(stream, alg) ?: error("流哈希失败")
+                    buildString {
+                        appendLine("算法=${alg.name}")
+                        appendLine("stream hex=$hex")
+                        appendLine("verify=${HashUtils.verify(input, hex, alg)}")
+                    }
+                }
+            })
+            SecondaryButton("字节数组哈希", {
+                val input = text
+                val alg = algorithm
+                runTask("HashUtils 字节数组") {
+                    val bytes = input.toByteArray(Charsets.UTF_8)
+                    val hex = HashUtils.hashHex(bytes, alg)
+                    "byteArray hex=$hex\nraw=${HashUtils.digest(bytes, alg).size} 字节"
+                }
+            })
+        }
+        LabeledField(expected, { expected = it }, "期望十六进制哈希（忽略大小写与首尾空白）")
+        ActionRow {
+            ActionButton("校验文本哈希", {
+                val input = text
+                val expectedHex = expected
+                val alg = algorithm
+                runTask("HashUtils 校验文本") {
+                    if (expectedHex.isBlank()) {
+                        "请输入期望哈希值"
+                    } else {
+                        val actual = HashUtils.hashHex(input, alg)
+                        "算法=${alg.name}\n实际=$actual\n期望=$expectedHex\n校验结果=${HashUtils.verify(input, expectedHex, alg)}"
+                    }
+                }
+            })
+            SecondaryButton("校验最近文件", {
+                val path = selectedFilePath
+                val expectedHex = expected
+                val alg = algorithm
+                runTask("HashUtils 校验文件") {
+                    if (path.isBlank()) {
+                        "请先选择文件计算哈希"
+                    } else if (expectedHex.isBlank()) {
+                        "请输入期望哈希值"
+                    } else {
+                        val file = File(path)
+                        val actual = HashUtils.hashHex(file, alg)
+                        "文件=${file.name}\n算法=${alg.name}\n实际=${actual ?: "读取失败"}\n校验结果=${HashUtils.verify(file, expectedHex, alg)}"
+                    }
+                }
+            }, enabled = selectedFilePath.isNotBlank())
         }
     }
 }
