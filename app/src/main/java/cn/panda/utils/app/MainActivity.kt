@@ -77,6 +77,11 @@ private fun MainScreen() {
                 title = "加密测试",
                 subtitle = "摘要 / 对称与口令加密 / 非对称 / Keystore",
                 activityClass = CryptoTestActivity::class.java
+            ),
+            TestPageEntry(
+                title = "Root / 设备管理员测试",
+                subtitle = "Root 检测与 Shell / 文件 / 应用 / 系统 / Device Admin / Device Owner",
+                activityClass = RootAdminTestActivity::class.java
             )
         )
     }

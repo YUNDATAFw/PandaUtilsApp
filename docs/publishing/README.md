@@ -8,12 +8,13 @@
 
 ## 1. 发布范围与坐标
 
-当前发布到 Maven Central 的模块为：
+当前发布配置覆盖以下模块（`root-admin` 已完成构建与发布配置，但本次版本尚未实际上传）：
 
-| 模块 | Maven 坐标 | 构建路径 |
-|------|------------|----------|
-| 核心库 | `io.github.yundatafw:panda-library:1.0.0-alpha02` | `:app:pandaLibrary` |
-| 音乐播放 | `io.github.yundatafw:music-player:1.0.0-alpha02` | `:app:PandaLibrary-MusicPlayer` |
+| 模块 | Maven 坐标 | 构建路径 | 状态 |
+|------|------------|----------|------|
+| 核心库 | `io.github.yundatafw:panda-library:1.0.0-alpha02` | `:app:pandaLibrary` | 已发布 |
+| 音乐播放 | `io.github.yundatafw:music-player:1.0.0-alpha02` | `:app:PandaLibrary-MusicPlayer` | 已发布 |
+| Root / 设备管理 | `io.github.yundatafw:root-admin:1.0.0-alpha02` | `:app:PandaLibrary-RootAdmin` | 已配置发布，尚未实际上传 |
 
 `PandaLibrary-Watch` 暂不发布到 Maven Central，也不参与 `stageMavenCentralBundle` / `uploadToMavenCentral` 流程。原因是该模块开发尚未完成，且当前源码存在编译错误（回调接口签名不一致、`ImageView.setGravity` 调用不存在、缺少 `AnimRes` 导入等问题），待修复并完成验证后再纳入发布。
 
@@ -25,6 +26,8 @@
 dependencies {
     implementation("io.github.yundatafw:panda-library:1.0.0-alpha02")
     implementation("io.github.yundatafw:music-player:1.0.0-alpha02")
+    // root-admin 已配置发布但尚未实际上传，上传并发布后可使用：
+    // implementation("io.github.yundatafw:root-admin:<version>")
 }
 ```
 
@@ -32,8 +35,11 @@ dependencies {
 dependencies {
     implementation 'io.github.yundatafw:panda-library:1.0.0-alpha02'
     implementation 'io.github.yundatafw:music-player:1.0.0-alpha02'
+    // root-admin 已配置发布但尚未实际上传
 }
 ```
+
+> `root-admin` 模块（`:app:PandaLibrary-RootAdmin`）的 `build.gradle.kts` 已按与 `music-player` 相同的方式配置 `maven-publish`、`signing`、POM 元数据与本地暂存仓库，并已加入根 `build.gradle.kts` 的 `publishModuleTasks`；但当前 `1.0.0-alpha02` 发布记录中不包含该模块，实际发布前请提升版本号并确认三模块产物与签名。
 
 每个 release 产物包含：
 
@@ -62,7 +68,7 @@ panda.license.name=The Apache License, Version 2.0
 panda.license.url=https://www.apache.org/licenses/LICENSE-2.0.txt
 ```
 
-两个发布模块的 `build.gradle.kts` 均启用了：
+三个发布模块（`pandaLibrary`、`PandaLibrary-MusicPlayer`、`PandaLibrary-RootAdmin`）的 `build.gradle.kts` 均启用了：
 
 - `maven-publish`：创建 `release` publication，并发布到根目录 `build/maven-central-staging` 本地暂存仓库
 - `signing`：读取 Gradle 属性后对所有 publication 产物执行 GPG 签名
@@ -74,7 +80,7 @@ panda.license.url=https://www.apache.org/licenses/LICENSE-2.0.txt
 | 任务 | 说明 |
 |------|------|
 | `cleanMavenCentralStaging` | 清空 `build/maven-central-staging`、bundle zip 与 deployment id 文件 |
-| `stageMavenCentralBundle` | 发布两个模块到本地暂存目录，并打包生成 `build/maven-central-bundle.zip` |
+| `stageMavenCentralBundle` | 发布三个模块（含已配置但尚未上传的 `root-admin`）到本地暂存目录，并打包生成 `build/maven-central-bundle.zip` |
 | `uploadToMavenCentral` | 将 bundle 上传到 Central Portal，使用 `USER_MANAGED` 模式，记录 deployment id |
 | `checkMavenCentralDeployment` | 查询 deployment 状态，可用 `-PdeploymentId=...` 指定 |
 | `publishMavenCentralDeployment` | 将已通过验证（`VALIDATED`）的 deployment 正式发布，**不可撤销** |
@@ -180,7 +186,7 @@ bundle 中每个产物都应包含 `.asc` 签名文件；同目录下还会生�
 |------|----|
 | 版本 | `1.0.0-alpha02` |
 | 命名空间 / groupId | `io.github.yundatafw` |
-| 发布模块 | `panda-library`、`music-player` |
+| 发布模块 | `panda-library`、`music-player`（`root-admin` 已配置但未实际上传） |
 | 协议 | Apache License 2.0 |
 | Deployment ID | `15ecb166-2fa9-49b0-857a-ae7eb429eddf` |
 | 发布模式 | `USER_MANAGED` |
@@ -197,7 +203,8 @@ bundle 中每个产物都应包含 `.asc` 签名文件；同目录下还会生�
 ## 6. 后续版本发布注意事项
 
 1. **每次发布使用新版本号**：修改根目录 `gradle.properties` 中的 `panda.version`，例如 `1.0.0-alpha03`、`1.0.0-beta01`、`1.0.0`。已发布的版本号不能重复使用。当前 `gradle.properties` 中的 `1.0.0-alpha02` 已发布；下一次发布前请提升版本号并同步更新根 README 中的依赖坐标与 [发布说明](RELEASE_NOTES.md)。
-2. **发布前运行测试**：至少执行 `./gradlew :app:pandaLibrary:testDebugUnitTest :app:testDebugUnitTest`。
+2. **发布前运行测试**：至少执行 `./gradlew :app:pandaLibrary:testDebugUnitTest :app:PandaLibrary-RootAdmin:testDebugUnitTest :app:testDebugUnitTest`。
 3. **确认签名公钥可获取**：如果更换签名密钥，需将新公钥上传到 `keyserver.ubuntu.com`，并同步更新 Gradle 用户目录下 `gradle.properties` 中的 `signing.keyId` / `signing.password` / `signing.secretKeyFile`。
 4. **凭据泄露处理**：如果 Central User Token 或私钥口令泄露，请立即在 Central Portal 撤销并重新生成 Token；私钥泄露时应生成新密钥并改用新密钥发布后续版本。
 5. **不要提交敏感文件**：Gradle 用户目录下的 `gradle.properties`、`secret.asc`、`build/maven-central-*` 均不应加入 Git 仓库。
+6. **`root-admin` 尚未实际上传**：该模块已加入发布配置与 `stageMavenCentralBundle` 暂存流程，但 `1.0.0-alpha02` 已发布记录不包含它；正式发布时需提升版本号并同步更新本页、根 README 与发布说明。

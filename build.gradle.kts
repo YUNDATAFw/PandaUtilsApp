@@ -21,7 +21,8 @@ val deploymentIdFile = layout.buildDirectory.file("maven-central-deployment-id.t
 
 val publishModuleTasks = listOf(
     ":app:pandaLibrary:publishReleasePublicationToLocalStagingRepository",
-    ":app:PandaLibrary-MusicPlayer:publishReleasePublicationToLocalStagingRepository"
+    ":app:PandaLibrary-MusicPlayer:publishReleasePublicationToLocalStagingRepository",
+    ":app:PandaLibrary-RootAdmin:publishReleasePublicationToLocalStagingRepository"
 )
 
 val cleanMavenCentralStaging = tasks.register<Delete>("cleanMavenCentralStaging") {

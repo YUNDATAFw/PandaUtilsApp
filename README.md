@@ -1,6 +1,6 @@
 # PandaUtilsApp
 
-PandaUtilsApp 是一个 Android 工具库与集成示例工程，包含核心库 `pandaLibrary`、音乐播放模块 `PandaLibrary-MusicPlayer`，以及仍在开发中的手表端模块 `PandaLibrary-Watch`。
+PandaUtilsApp 是一个 Android 工具库与集成示例工程，包含核心库 `pandaLibrary`、Root / 设备管理员模块 `PandaLibrary-RootAdmin`、音乐播放模块 `PandaLibrary-MusicPlayer`，以及仍在开发中的手表端模块 `PandaLibrary-Watch`。
 
 - GitHub 仓库：<https://github.com/YUNDATAFw/PandaUtilsApp>
 - 开源协议：[Apache License 2.0](LICENSE)
@@ -14,9 +14,10 @@ PandaUtilsApp 是一个 Android 工具库与集成示例工程，包含核心库
 | 模块 | 构建路径 | 说明 | Maven Central |
 |------|----------|------|---------------|
 | pandaLibrary 核心库 | `:app:pandaLibrary` | AppLogger、HttpUtils、BluetoothUtils、PermissionHelper、Crypto 加密工具、Registry、Sql、Zip、基础 Utils | 已发布 `panda-library` |
+| RootAdmin | `:app:PandaLibrary-RootAdmin` | Root 完整版（持久化 Shell、文件、应用、系统、hosts、进程）+ 设备管理员（Device Admin / Device Owner / Profile Owner）完整版，零第三方运行时依赖 | 已配置 `root-admin` 发布（尚未实际上传） |
 | MusicPlayer | `:app:PandaLibrary-MusicPlayer` | 基于 Media3 ExoPlayer 的音乐播放、歌词、播放列表、MediaSession | 已发布 `music-player` |
 | Watch | `:app:PandaLibrary-Watch` | 手表端 Fragment 对话框、层级与队列管理 | **未发布（开发未完成）** |
-| 示例 App | `:app` | 侧边栏导航测试台：Bluetooth 调试测试、权限测试、加密测试页面等 | 不发布 |
+| 示例 App | `:app` | 侧边栏导航测试台：Bluetooth 调试测试、权限测试、加密测试、Root / 设备管理员测试页面等 | 不发布 |
 
 各模块使用文档：
 
@@ -26,6 +27,7 @@ PandaUtilsApp 是一个 Android 工具库与集成示例工程，包含核心库
 - [BluetoothUtils](docs/bluetooth/README.md)
 - [PermissionHelper 权限工具](docs/permission/README.md)
 - [Crypto 加密工具](docs/crypto/README.md)
+- [Root / 设备管理员工具（PandaLibrary-RootAdmin）](docs/rootadmin/README.md)
 - [Registry](docs/registry/README.md)
 - [Sql（SimpleSQLite / KeyValueStore）](docs/sql/README.md)
 - [Zip（ZipExtractor）](docs/zip/README.md)
@@ -96,6 +98,17 @@ dependencies {
 
 详细算法矩阵、信封/文件格式、安全边界与 Kotlin/Java 示例见 [加密工具文档](docs/crypto/README.md)；示例 App 启动后可通过侧边栏进入「加密测试」页面查看 5 个分页演示。
 
+### Root 与设备管理员工具（PandaLibrary-RootAdmin）
+
+独立 Android Library 模块 `cn.panda.utils.library.rootadmin`（不引入第三方运行时依赖，minSdk 24）：
+
+- **Root 完整版**（`@ExperimentalRootAdminApi`）：Root 检测与 `su -c id` 授权；持久化 su Shell 与一次性 `su -c`；文件管理（原子写入、权限/所有者、SHA-256）；应用管理（安装/卸载、冻结/解冻、强停、清数据、权限、AppOps、组件、用户）；系统管理（属性、Settings、重启/关机、SELinux、remount）；hosts；进程管理
+- **设备管理员完整版**：基础 Device Admin（激活/取消、锁屏、恢复出厂、相机、Keyguard、密码策略/复杂度等）；Device Owner / Profile Owner（隐藏应用、卸载限制、权限策略、用户限制、LockTask、组织名称、截屏/状态栏/锁屏、自动时间、Settings 写入、重启、静默安装/卸载）
+- 模块不内置 `DeviceAdminReceiver` 与 `device_admin.xml`，需宿主自行声明；恢复出厂、清数据、卸载系统应用、remount、重启等高风险操作仅提供 API，由宿主二次确认
+- 示例 App 侧边栏新增「Root / 设备管理员测试」页面（7 个分页）；当前尚未接入 Root 真机验证，模块 JVM 单元测试已通过
+
+详细 API、Kotlin/Java 示例、Receiver 声明与风险提示见 [Root / 设备管理员工具文档](docs/rootadmin/README.md)。
+
 ---
 
 ## 集成方式
@@ -107,6 +120,7 @@ dependencies {
     implementation(project(":app:pandaLibrary"))
 
     // 可选模块
+    // implementation(project(":app:PandaLibrary-RootAdmin"))
     // implementation(project(":app:PandaLibrary-MusicPlayer"))
     // implementation(project(":app:PandaLibrary-Watch")) // 开发未完成，暂不建议使用
 }
@@ -128,6 +142,9 @@ dependencies {
 
 # 运行核心库单元测试
 ./gradlew :app:pandaLibrary:testDebugUnitTest
+
+# 运行 Root / 设备管理员模块单元测试
+./gradlew :app:PandaLibrary-RootAdmin:testDebugUnitTest
 
 # 运行主模块单元测试
 ./gradlew :app:testDebugUnitTest
@@ -151,6 +168,7 @@ dependencies {
 PandaUtilsApp/
 ├── app/                               # 示例 App
 ├── app/pandaLibrary/                  # 核心 Android Library
+├── app/PandaLibrary-RootAdmin/        # Root 与设备管理员 Library
 ├── app/PandaLibrary-MusicPlayer/      # 音乐播放 Library
 ├── app/PandaLibrary-Watch/            # 手表端对话框 Library（开发未完成，不发布）
 ├── docs/                              # 分类文档中心
